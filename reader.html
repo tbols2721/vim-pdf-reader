@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vim PDF Reader</title>
+    <link rel="icon" href="icons/48.png" />
+    <link rel="stylesheet" href="reader.css" />
+    <script defer src="routes.js"></script>
+    <script defer src="core.js"></script>
+    <script type="module" src="reader.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <button class="brand" id="home" title="Return to the file picker">
+        <img src="icons/48.png" width="31" height="31" alt="" /><span
+          >Vim PDF Reader</span
+        >
+      </button>
+      <div id="documentName" hidden></div>
+      <div class="choices">
+        <select
+          id="mode"
+          aria-label="Reading mode"
+          title="Reading mode (t)"
+        ></select>
+        <select id="ink" aria-label="Electric ink" hidden></select>
+        <button
+          id="help"
+          title="Keyboard shortcuts (?)"
+          aria-label="Keyboard shortcuts"
+        >
+          ?
+        </button>
+      </div>
+    </header>
+    <main id="start">
+      <div class="lead">
+        <p class="eyebrow">VIM PDF READER</p>
+        <h1>Open a PDF</h1>
+      </div>
+      <div id="dropzone">
+        <svg
+          width="52"
+          height="60"
+          fill="none"
+          viewBox="0 0 52 60"
+          aria-hidden="true"
+        >
+          <path
+            d="M11 3H32L46 17V50Q46 56 40 56H11Q5 56 5 50V9Q5 3 11 3Z"
+            stroke="currentColor"
+            stroke-width="2.3"
+          />
+          <path
+            d="M31 4V16Q31 18 33 18H45M16 27H35M16 34H28M16 41H32"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-width="2.3"
+          />
+        </svg>
+        <h2>Drop a PDF here</h2>
+        <p>Read on this device. Your file stays in this tab.</p>
+        <button id="choose" class="primary">Choose a PDF</button>
+        <input hidden type="file" id="file" accept="application/pdf,.pdf" />
+      </div>
+      <div role="status" id="notice" hidden></div>
+      <section class="urlbox">
+        <label for="address">Public PDF link or Google Drive link</label>
+        <form id="paste">
+          <input
+            autocomplete="off"
+            spellcheck="false"
+            id="address"
+            type="url"
+            required
+            placeholder="https://example.org/paper.pdf"
+          /><button class="primary">Open in Google</button>
+        </form>
+        <p>
+          Google receives the link. Download restricted PDFs and open them
+          above.
+        </p>
+      </section>
+      <section class="drivebox">
+        <div>
+          <h3>Read a local PDF in Drive</h3>
+          <p>Drop your PDF in My Drive. Double-click it if it doesn’t open.</p>
+        </div>
+        <a
+          id="myDrive"
+          class="button"
+          target="_blank"
+          rel="noreferrer"
+          href="https://drive.google.com/drive/my-drive"
+          >Drop in Drive ↗</a
+        >
+      </section>
+      <details id="settings">
+        <summary>Automatic PDF links <span id="count"></span></summary>
+        <div id="sitePicker" hidden>
+          <p id="siteName"></p>
+          <button id="allowSite">Enable on this site</button>
+        </div>
+        <p id="instructions">
+          On a site you trust, press Alt+Shift+O to enable one-click PDF links
+          for that site.
+        </p>
+        <p>
+          Ordinary clicks on plain, same-site .pdf links send their addresses to
+          Google. Use this only on public sites. Hold Ctrl or ⌘ to bypass it.
+        </p>
+        <div id="sites"></div>
+      </details>
+      <footer>
+        <span><kbd>j</kbd> <kbd>k</kbd> Scroll</span
+        ><span><kbd>t</kbd> Theme</span><span><kbd>?</kbd> Shortcuts</span>
+      </footer>
+    </main>
+    <div id="reader" hidden>
+      <nav aria-label="Reading tools">
+        <button id="back" title="Choose another PDF">Open</button>
+        <button id="prev" aria-label="Previous page" title="Previous page ([)">
+          ‹
+        </button>
+        <input
+          id="page"
+          type="number"
+          min="1"
+          value="1"
+          aria-label="Page number"
+        />
+        <span id="total"></span>
+        <button id="next" aria-label="Next page" title="Next page (])">
+          ›
+        </button>
+        <span class="divider"></span>
+        <button id="minus" aria-label="Zoom out">−</button>
+        <button id="fit" title="Fit to width (0)">Fit</button>
+        <button id="plus" aria-label="Zoom in">+</button>
+        <button id="original" title="Toggle original page colors (p)">
+          Original
+        </button>
+        <button id="find" title="Find text (/)">Find</button>
+        <button
+          id="saveDrive"
+          title="Upload a separate copy using Google Drive"
+        >
+          Drive ↗
+        </button>
+      </nav>
+      <div id="search" hidden>
+        <input
+          id="query"
+          type="search"
+          aria-label="Search the PDF"
+          placeholder="Find in document"
+        />
+        <button id="findPrev" aria-label="Previous match">↑</button
+        ><button id="findNext" aria-label="Next match">↓</button>
+        <output id="result"></output
+        ><button id="closeFind" aria-label="Close search">×</button>
+      </div>
+      <div id="pages" tabindex="0" role="region" aria-label="PDF pages">
+        <div id="stack"></div>
+      </div>
+      <div id="progress"></div>
+    </div>
+    <dialog id="shortcuts">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2>Keyboard shortcuts</h2>
+      <dl>
+        <dt>j k / h l</dt>
+        <dd>Scroll down, up, left or right</dd>
+        <dt>d u</dt>
+        <dd>Move half a screen</dd>
+        <dt>Space ⇧Space</dt>
+        <dd>Move a screen</dd>
+        <dt>gg G</dt>
+        <dd>First and last page</dd>
+        <dt>t p</dt>
+        <dd>Cycle themes or check original colors</dd>
+        <dt>[ ]</dt>
+        <dd>Previous and next page</dd>
+        <dt>+ − 0</dt>
+        <dd>Zoom in, zoom out or fit</dd>
+        <dt>/ n N</dt>
+        <dd>Search text, next or previous match</dd>
+        <dt>o Esc</dt>
+        <dd>Choose a PDF or dismiss a panel</dd>
+      </dl>
+      <p>
+        Night, Terminal and Electric change figure colors. Press p to check the
+        original.
+      </p>
+    </dialog>
+    <dialog id="driveHelp">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2>Read in Google Drive</h2>
+      <p>
+        Drop the original file into My Drive and double-click it after the
+        upload finishes. If Drive finds a duplicate, choose to keep both to
+        avoid replacing a file.
+      </p>
+      <p id="sendName"></p>
+      <a
+        id="toDrive"
+        class="button primary"
+        href="https://drive.google.com/drive/my-drive"
+        target="_blank"
+        rel="noreferrer"
+        >Open My Drive ↗</a
+      >
+    </dialog>
+    <dialog id="password">
+      <form id="unlock">
+        <h2>PDF password</h2>
+        <p id="why"></p>
+        <input
+          type="password"
+          id="pass"
+          aria-label="PDF password"
+          autocomplete="off"
+          required
+        />
+        <button class="primary">Unlock</button
+        ><button id="cancel" type="button">Cancel</button>
+      </form>
+    </dialog>
+    <div id="drag" hidden>Drop to read locally</div>
+  </body>
+</html>

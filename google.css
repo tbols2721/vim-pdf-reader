@@ -1,0 +1,25 @@
+@media screen {
+  [data-vpr-pages] > :is(div, section) > :is(img, canvas),
+  [data-vpr-pages] > :is(img, canvas) {
+    filter: var(--vpr-paper, none) !important;
+  }
+  [data-vpr-surface] {
+    background-color: var(--vpr-desk) !important;
+  }
+  [data-vpr-pages] ::selection {
+    background-color: var(--vpr-selection, #202743) !important;
+  }
+  [data-vpr-trim] {
+    background: var(--vpr-trim-bg) !important;
+    color: var(--vpr-trim-fg) !important;
+  }
+  [data-vpr-trim] :is([role="button"], button, input, [role="menuitem"]) {
+    color: inherit !important;
+  }
+  [data-vpr-trim] input {
+    background: transparent !important;
+  }
+  [data-vpr-trim] :is([role="button"], button) svg {
+    fill: currentColor !important;
+  }
+}
