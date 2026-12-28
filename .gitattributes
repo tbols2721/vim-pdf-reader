@@ -1,0 +1,6 @@
+# Keep the checked-in runtime identical to the bytes in the install archive.
+* text=auto eol=lf
+*.pdf binary
+*.zip binary
+*.bin binary
+*.png binary

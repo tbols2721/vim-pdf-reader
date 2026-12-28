@@ -11,11 +11,19 @@ test("Public PDF addresses are escaped once, without leaking the fragment", () =
   const orig = pdf + "?year=2026&word=R%26D+test#page=22";
   const u = new URL(R.viewer(R.inspect(orig)));
   assert.equal(u.origin, "https://docs.google.com");
+  assert.equal(u.hash, "#page=22");
+  assert.equal(
+    R.viewer(R.inspect(pdf + "#page=110&anything=discard-me")),
+    R.viewer(R.inspect(pdf)) + "#page=110",
+  );
+  assert.equal(R.viewer(R.inspect(pdf + "#secret")), R.viewer(R.inspect(pdf)));
+  assert.equal(R.inspect("file:///example.pdf#page=42").page, 42);
   assert.deepEqual([...u.searchParams], [["url", orig.split("#")[0]]]);
 });
 test("Do not wrap a Drive file URL or an existing Google viewer", () => {
   for (const u of [
     "https://drive.google.com/file/d/ab_cd-123/view?usp=drive_open",
+    "https://drive.google.com/open?id=abc_123-xyz",
     R.viewer(R.inspect(pdf)),
   ])
     assert.equal(R.viewer(R.inspect(u)), u);
@@ -48,13 +56,19 @@ test("Reject local, private, signed, credentialed and non-web URLs", () => {
 test("Auto mode is limited to clean same-origin PDF clicks", () => {
   assert.equal(R.autoTarget(base, pdf), R.viewer(R.inspect(pdf)));
   assert.equal(
+    R.autoTarget(base, pdf + "#page=2"),
+    R.viewer(R.inspect(pdf)) + "#page=2",
+  );
+  assert.equal(
     R.autoTarget(base, base + "A.PDF"),
     R.viewer(R.inspect(base + "A.PDF")),
   );
   for (const u of [
     pdf + "?ticket=x",
     pdf + "?page=1",
-    pdf + "#page=2",
+    pdf + "#page=2&zoom=110",
+    pdf + "#page=-1",
+    pdf + "#foo#page=5",
     pdf + "/edit",
     base + "foo.html",
     "https://other.example.net/foo.pdf",
@@ -90,7 +104,7 @@ test("Toolbar, keyboard, menu and local file handoff", async () => {
 test("Manifest declares only required access and all boot files exist", () => {
   const m = JSON.parse(read("manifest.json"));
   assert.equal(m.manifest_version, 3);
-  assert.equal(m.version, "1.0.0");
+  assert.equal(m.version, require("../package.json").version);
   assert.ok(
     !m.permissions.includes("tabs") && !m.permissions.includes("cookies"),
   );
@@ -103,6 +117,8 @@ test("Manifest declares only required access and all boot files exist", () => {
     ...m.content_scripts.flatMap((s) => [...s.js, ...s.css]),
     "routes.js",
     "reader.mjs",
+    "navigation.mjs",
+    "search.mjs",
     "reader.css",
     "reader.html",
     "links.js",
@@ -428,4 +444,50 @@ test("Drive assistance is optional and only requests drive.google.com", async ()
     target: { tabId: 100 },
     files: ["drive-drop.js"],
   });
+});
+test("Handle common arXiv paper URLs while abstract pages and unrecognized download endpoints stay local for review", async () => {
+  const chrome = mock();
+  evaluate("background.js", { chrome, PdfRoutes: R, importScripts() {} });
+  for (const path of [
+    "1706.03762",
+    "1706.03762v7",
+    "hep-th/9901001",
+    "math.GT/0309136v2",
+  ]) {
+    const address = "https://arxiv.org/pdf/" + path;
+    assert.equal(R.inspect(address).pdf, true);
+    await chrome.events.action({ id: 8, url: address + "#page=2" });
+    assert.equal(
+      chrome.opened.pop().url,
+      R.viewer(R.inspect(address)) + "#page=2",
+    );
+  }
+  for (const url of [
+    "https://arxiv.org/abs/1706.03762",
+    "https://other.example.org/pdf/1706.03762",
+    "https://other.example.org/article?format=pdf",
+    "https://arxiv.org/pdf/1706.03762?ticket=xyz",
+  ]) {
+    await chrome.events.action({ id: 8, url });
+    const action = chrome.opened.pop().url;
+    assert.match(action, /^chrome-extension:/);
+    const data = chrome.prefs[action.split("#")[1]];
+    assert.equal(data.value, url.includes("other.example") ? url : "");
+  }
+});
+test("Revoking a host in Chrome disables only its matching site shortcut", async () => {
+  const chrome = mock(),
+    removed = [];
+  const a = { pattern: "https://a.example.org/*", id: "a" };
+  const b = { pattern: "https://b.example.org/*", id: "b" };
+  chrome.prefs.sites = [a, b];
+  chrome.permissions.contains = async ({ origins }) =>
+    origins.includes(b.pattern);
+  chrome.scripting = {
+    unregisterContentScripts: async ({ ids }) => removed.push(...ids),
+  };
+  evaluate("background.js", { chrome, PdfRoutes: R, importScripts() {} });
+  await chrome.events.revoked({ origins: [a.pattern] });
+  assert.deepEqual(chrome.prefs.sites, [b]);
+  assert.deepEqual(removed, ["a"]);
 });

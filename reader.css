@@ -231,9 +231,28 @@ p {
   color: var(--accent);
   margin-bottom: 10px;
 }
-#choose {
+.startActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
   margin-top: 19px;
-  min-width: 150px;
+}
+.startActions button {
+  min-width: 140px;
+}
+#prefs p {
+  margin-block: 10px;
+}
+#confirmClear form {
+  margin: 12px 0 0;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#clearPlaces {
+  font-weight: 600;
+  border-color: var(--accent);
 }
 #notice {
   margin-block: 12px;
@@ -549,4 +568,164 @@ dd {
 }
 .textLayer[data-main-rotation="270"] {
   transform: rotate(270deg) translateX(-100%);
+}
+#book {
+  width: min(525px, 92vw);
+  max-width: 92vw;
+  max-height: 85dvh;
+  overflow: auto;
+}
+#book h3 {
+  margin: 20px 0 8px;
+}
+.remember {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 22px;
+  cursor: pointer;
+}
+.remember input {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.markTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+#marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.markPair {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.markPair button:first-child {
+  border-radius: 7px 0 0 7px;
+}
+.markPair button:last-child {
+  border-radius: 0 7px 7px 0;
+  border-left: 0;
+}
+.outlineList {
+  display: grid;
+  gap: 2px;
+}
+.outlineList > * {
+  font-size: 14px;
+  display: block;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
+  border: 1px solid transparent;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.outlineList a:hover {
+  background: var(--tag);
+  border-color: var(--accent);
+  border-radius: 6px;
+}
+.pageLinks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.pageLinks a,
+.pageLinks button {
+  position: absolute;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  color: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 0;
+}
+.pageLinks :is(a, button):is(:hover, :focus-visible) {
+  outline: 2px solid #007bb7;
+  background: #6dd7ff44;
+}
+#toast {
+  position: fixed;
+  z-index: 8;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  color: var(--fg);
+  box-shadow: 0 5px 22px #0002;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  pointer-events: none;
+  max-width: 85vw;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.focused header,
+.focused nav,
+.focused #progress {
+  display: none;
+}
+#leaveFocus {
+  position: fixed;
+  right: 16px;
+  top: 12px;
+  opacity: 0.45;
+  z-index: 6;
+}
+#leaveFocus:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+nav button[aria-pressed="true"] {
+  background: var(--tag);
+  border-color: var(--accent);
+}
+#pages {
+  scrollbar-gutter: stable;
+}
+@media (max-width: 880px) {
+  nav {
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-x: auto;
+    flex: none;
+  }
+  nav > * {
+    flex-shrink: 0;
+  }
+  #search {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  #result {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #query {
+    width: 110px;
+    flex: 1;
+  }
+}
+.textLayer ::highlight(vpr-hits),
+.textLayer::highlight(vpr-hits) {
+  background: #ffcc3388;
+}
+.textLayer ::highlight(vpr-current),
+.textLayer::highlight(vpr-current) {
+  background: #fc682ea6;
+  text-decoration: underline 2px #ea580c;
+}
+.textLayer span.activeHit {
+  background: #fc682ea6;
 }

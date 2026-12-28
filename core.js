@@ -173,16 +173,83 @@ var VimPDF = (() => {
         )
     );
   }
-  function keyboard(getBox, extras = {}) {
-    let prefix = "",
-      stamp = 0;
-    return (e) => {
-      if (typing(e)) {
-        prefix = "";
-        return;
+  // Both viewers store positions relative to a page so marks survive a resize.
+  function navigation({
+    read,
+    seek,
+    size,
+    changed = () => {},
+    notice = () => {},
+  }) {
+    const marks = new Map();
+    let previous = null;
+    function jump(target) {
+      const total = size();
+      if (!total || !Number.isFinite(target?.page)) return;
+      previous = read();
+      seek({
+        ...target,
+        page: Math.min(total, Math.max(1, Math.round(target.page))),
+      });
+    }
+    const page = (number) => jump({ page: number, offset: 0, left: 0 });
+    function mark(letter) {
+      if (!size() || !/^[a-z]$/.test(letter)) return;
+      const at = read();
+      marks.set(letter, at);
+      changed();
+      notice("Mark " + letter + " · page " + at.page);
+    }
+    function recall(letter) {
+      const target = letter === "'" ? previous : marks.get(letter);
+      if (target) jump(target);
+      else
+        notice(
+          letter === "'" ? "No previous jump" : "Mark " + letter + " is empty",
+        );
+    }
+    function reset(saved = {}) {
+      marks.clear();
+      previous = null;
+      for (const [name, pt] of Object.entries(saved)) {
+        if (
+          /^[a-z]$/.test(name) &&
+          Number.isInteger(pt?.page) &&
+          pt.page > 0 &&
+          pt.page <= size() &&
+          Number.isFinite(pt.offset) &&
+          Number.isFinite(pt.left)
+        )
+          marks.set(name, pt);
       }
+    }
+    function remove(letter) {
+      marks.delete(letter);
+      changed();
+    }
+    return {
+      marks,
+      mark,
+      recall,
+      jump,
+      page,
+      reset,
+      remove,
+      move: (amount) => page(read().page + amount),
+      edge: (end) => jump({ page: end ? size() : 1, end, offset: 0, left: 0 }),
+    };
+  }
+  function keyboard(getBox, extras = {}, nav = null) {
+    let prefix = "",
+      count = "",
+      stamp = 0;
+    function clear() {
+      prefix = count = "";
+    }
+    function handle(e) {
+      if (typing(e)) return clear();
       const box = getBox();
-      if (!box || box.clientHeight < 1) return;
+      if (!box || box.clientHeight < 1) return clear();
       const k = e.key;
       if (
         k === " " &&
@@ -190,8 +257,51 @@ var VimPDF = (() => {
           .composedPath()
           .some((t) => t?.matches?.("button,[role=button],a[href]"))
       )
+        return clear();
+      if (Date.now() - stamp > 1800) clear();
+      const consume = () => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      // Pressing Shift to type an uppercase command must preserve the count.
+      if (k === "Shift") return;
+      if (prefix === "m" || prefix === "'") {
+        const mode = prefix;
+        clear();
+        if (/^[a-z]$/.test(k) || (mode === "'" && k === "'")) {
+          consume();
+          if (mode === "m") nav.mark(k);
+          else nav.recall(k);
+          return;
+        }
+        if (k === "Escape") {
+          consume();
+          return;
+        }
+      }
+      if (nav && !prefix && (/^[1-9]$/.test(k) || (k === "0" && count))) {
+        if (count.length < 6) count += k;
+        stamp = Date.now();
+        consume();
         return;
-      if (Date.now() - stamp > 1000) prefix = "";
+      }
+      if (nav && (k === "m" || k === "'")) {
+        prefix = k;
+        count = "";
+        stamp = Date.now();
+        consume();
+        return;
+      }
+      if (k === "g" && prefix !== "g") {
+        prefix = "g";
+        stamp = Date.now();
+        consume();
+        return;
+      }
+      const n = Number(count) || 1;
+      const hasCount = !!count,
+        wasPending = !!(count || prefix);
+      clear();
       const unit = 60,
         half = Math.round(box.clientHeight / 2),
         page = Math.max(1, box.clientHeight - 40);
@@ -202,27 +312,34 @@ var VimPDF = (() => {
         u: -half,
         " ": e.shiftKey ? -page : page,
       };
-      if (k === "g") {
-        if (prefix !== "g") {
-          prefix = "g";
-          stamp = Date.now();
-        } else {
-          box.scrollTop = 0;
-          prefix = "";
-        }
-      } else {
-        prefix = "";
-        if (Object.hasOwn(dy, k)) box.scrollTop += dy[k];
-        else if (k === "G") box.scrollTop = box.scrollHeight;
-        else if (k === "h" || k === "l")
-          box.scrollLeft += k === "h" ? -unit : unit;
-        else if (Object.hasOwn(extras, k)) {
-          if (!e.repeat) extras[k]();
-        } else return;
-      }
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
+      if (k === "g" || k === "G") {
+        if (nav) {
+          if (hasCount) nav.page(n);
+          else nav.edge(k === "G");
+        } else box.scrollTop = k === "G" ? box.scrollHeight : 0;
+      } else if (nav && (k === "[" || k === "]")) nav.move(k === "]" ? n : -n);
+      else if (Object.hasOwn(dy, k)) box.scrollTop += dy[k] * n;
+      else if (k === "h" || k === "l")
+        box.scrollLeft += (k === "h" ? -unit : unit) * n;
+      else if (k === "Escape" && wasPending) {
+        consume();
+        return;
+      } else if (Object.hasOwn(extras, k)) {
+        if (!e.repeat) extras[k]();
+      } else return;
+      consume();
+    }
+    handle.reset = clear;
+    return handle;
   }
-  return { modes, inks, keyboard, typing, appearance, controls, paperMatrix };
+  return {
+    modes,
+    inks,
+    keyboard,
+    typing,
+    appearance,
+    controls,
+    paperMatrix,
+    navigation,
+  };
 })();

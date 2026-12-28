@@ -40,7 +40,12 @@ async function open(tab, raw, link = false) {
     if (link) return chrome.tabs.create({ url: r.url });
     return home(tab);
   }
-  if (r.kind === "web" && (link || r.pdf)) {
+  if (
+    r.kind === "web" &&
+    (link ||
+      r.pdf ||
+      /(?:\/pdf(?:\/|$)|[?&](?:format|type)=pdf(?:&|$))/i.test(r.url))
+  ) {
     if (r.simple && r.pdf)
       return chrome.tabs.create({ url: PdfRoutes.viewer(r) });
     return home(
@@ -64,4 +69,28 @@ chrome.commands.onCommand.addListener((cmd, tab) => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "view-link") open(tab, info.linkUrl, true);
   if (info.menuItemId === "home") home(tab);
+});
+
+// Removing a site in Chrome's permissions UI must also disable any injected
+// click handler in a tab that was already open.
+chrome.permissions.onRemoved.addListener(async ({ origins }) => {
+  if (!origins?.length) return;
+  const { sites = [] } = await chrome.storage.local.get("sites");
+  const removed = [];
+  for (const site of sites) {
+    const allowed = await chrome.permissions.contains({
+      origins: [site.pattern],
+    });
+    if (!allowed) removed.push(site.id);
+  }
+  if (!removed.length) return;
+  const current = await chrome.storage.local.get("sites");
+  await chrome.storage.local.set({
+    sites: (current.sites || []).filter((s) => !removed.includes(s.id)),
+  });
+  await Promise.all(
+    removed.map((id) =>
+      chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {}),
+    ),
+  );
 });

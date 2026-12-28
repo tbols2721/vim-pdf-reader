@@ -61,7 +61,10 @@
         </svg>
         <h2>Drop a PDF here</h2>
         <p>Read on this device. Your file stays in this tab.</p>
-        <button id="choose" class="primary">Choose a PDF</button>
+        <div class="startActions">
+          <button id="choose" class="primary">Choose a PDF</button>
+          <button id="demo">Try a sample</button>
+        </div>
         <input hidden type="file" id="file" accept="application/pdf,.pdf" />
       </div>
       <div role="status" id="notice" hidden></div>
@@ -112,14 +115,31 @@
         </p>
         <div id="sites"></div>
       </details>
+      <details id="prefs">
+        <summary>Shortcuts and saved places</summary>
+        <p id="bindings"></p>
+        <p>
+          To change a shortcut, open <code>chrome://extensions/shortcuts</code>.
+        </p>
+        <p id="savedCount" role="status"></p>
+        <button id="forget" hidden>Clear all saved places</button>
+      </details>
       <footer>
         <span><kbd>j</kbd> <kbd>k</kbd> Scroll</span
         ><span><kbd>t</kbd> Theme</span><span><kbd>?</kbd> Shortcuts</span>
       </footer>
     </main>
+    <div id="toast" role="status" hidden></div>
     <div id="reader" hidden>
       <nav aria-label="Reading tools">
         <button id="back" title="Choose another PDF">Open</button>
+        <button
+          id="places"
+          aria-haspopup="dialog"
+          title="Contents, marks and resume (b)"
+        >
+          Contents
+        </button>
         <button id="prev" aria-label="Previous page" title="Previous page ([)">
           ‹
         </button>
@@ -136,8 +156,19 @@
         </button>
         <span class="divider"></span>
         <button id="minus" aria-label="Zoom out">−</button>
-        <button id="fit" title="Fit to width (0)">Fit</button>
+        <button id="fit" title="Fit to width (0)">Width</button>
         <button id="plus" aria-label="Zoom in">+</button>
+        <button id="fullPage" title="Fit one page (f)" aria-pressed="false">
+          Fit page
+        </button>
+        <button
+          id="rotate"
+          aria-label="Rotate clockwise"
+          title="Rotate clockwise (r)"
+        >
+          ↻
+        </button>
+        <button id="focus" title="Show only the document (F)">Focus</button>
         <button id="original" title="Toggle original page colors (p)">
           Original
         </button>
@@ -153,6 +184,8 @@
         <input
           id="query"
           type="search"
+          autocomplete="off"
+          spellcheck="false"
           aria-label="Search the PDF"
           placeholder="Find in document"
         />
@@ -166,6 +199,43 @@
       </div>
       <div id="progress"></div>
     </div>
+    <button id="leaveFocus" hidden title="Leave focus mode (Esc)">
+      Exit focus
+    </button>
+    <dialog id="confirmClear" aria-labelledby="clearTitle">
+      <h2 id="clearTitle">Clear saved places?</h2>
+      <p>
+        Remove the reading positions and marks for all local PDFs on this
+        device. Keep the files, theme and site settings.
+      </p>
+      <form method="dialog">
+        <button autofocus>Cancel</button>
+        <button id="clearPlaces">Clear saved places</button>
+      </form>
+    </dialog>
+    <dialog id="book" aria-labelledby="bookTitle">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2 id="bookTitle">Contents and marks</h2>
+      <label class="remember"
+        ><input id="remember" type="checkbox" /> Resume this PDF on this
+        device</label
+      >
+      <p id="saveInfo">
+        Save the page, position, zoom, rotation and marks. Uncheck to delete
+        this file’s saved place.
+      </p>
+      <div class="markTitle">
+        <h3>Marks</h3>
+        <button id="addMark">Mark this page</button>
+      </div>
+      <div id="marks"></div>
+      <p>
+        Type <kbd>ma</kbd> to set mark a and <kbd>'a</kbd> to return. Use
+        <kbd>''</kbd> to go back after a jump.
+      </p>
+      <h3>Document outline</h3>
+      <div id="outline"></div>
+    </dialog>
     <dialog id="shortcuts">
       <form method="dialog"><button aria-label="Close">×</button></form>
       <h2>Keyboard shortcuts</h2>
@@ -178,14 +248,24 @@
         <dd>Move a screen</dd>
         <dt>gg G</dt>
         <dd>First and last page</dd>
+        <dt>42G / 42gg</dt>
+        <dd>Jump to page 42</dd>
+        <dt>ma / 'a / ''</dt>
+        <dd>Set a mark, visit it or go back</dd>
+        <dt>b</dt>
+        <dd>Contents, marks and resume</dd>
+        <dt>f / r / R</dt>
+        <dd>Fit page or rotate right / left</dd>
+        <dt>F</dt>
+        <dd>Toggle focus mode</dd>
         <dt>t p</dt>
         <dd>Cycle themes or check original colors</dd>
         <dt>[ ]</dt>
         <dd>Previous and next page</dd>
         <dt>+ − 0</dt>
-        <dd>Zoom in, zoom out or fit</dd>
+        <dd>Zoom in, zoom out or fit width</dd>
         <dt>/ n N</dt>
-        <dd>Search text, next or previous match</dd>
+        <dd>Search text (also Ctrl or Cmd + F), next or previous match</dd>
         <dt>o Esc</dt>
         <dd>Choose a PDF or dismiss a panel</dd>
       </dl>

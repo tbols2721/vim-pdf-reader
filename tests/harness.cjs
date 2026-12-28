@@ -32,7 +32,7 @@ function mock() {
     get: async (k) => (k === null ? { ...prefs } : { [k]: prefs[k] }),
     set: async (entries) => Object.assign(prefs, structuredClone(entries)),
     remove: async (k) => {
-      delete prefs[k];
+      for (const name of [k].flat()) delete prefs[name];
     },
   });
   return {
@@ -47,9 +47,13 @@ function mock() {
         return t;
       },
     },
+    permissions: { onRemoved: event("revoked") },
     action: { onClicked: event("action") },
     contextMenus: { onClicked: event("menu") },
-    commands: { onCommand: event("cmd") },
+    commands: {
+      onCommand: event("cmd"),
+      getAll: async () => [{ name: "open-library", shortcut: "Alt+Shift+O" }],
+    },
     storage: { session: area(), local: area(), onChanged: event("changed") },
     events,
     opened,
@@ -57,7 +61,13 @@ function mock() {
   };
 }
 const evaluate = (f, obj = {}) => {
-  const ctx = vm.createContext({ URL, crypto, console, ...obj });
+  const ctx = vm.createContext({
+    URL,
+    URLSearchParams,
+    crypto,
+    console,
+    ...obj,
+  });
   vm.runInContext(read(f), ctx);
   return ctx;
 };

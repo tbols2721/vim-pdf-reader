@@ -6,6 +6,63 @@
     api,
     oldTrim = [],
     latest;
+  function pageFragment() {
+    const m = /^#page=([1-9]\d{0,5})$/.exec(location.hash);
+    return m ? Number(m[1]) : 0;
+  }
+  let initialPage = pageFragment();
+  function jumpToFragment() {
+    if (!initialPage || !surface || pageElements().length < initialPage) return;
+    nav.page(initialPage);
+    initialPage = 0;
+  }
+  function pageElements() {
+    return Array.from(pages?.children || []).filter(
+      (el) => el.offsetHeight > 40,
+    );
+  }
+  function topOf(el) {
+    return (
+      el.getBoundingClientRect().top -
+      surface.getBoundingClientRect().top +
+      surface.scrollTop
+    );
+  }
+  function readPlace() {
+    const list = pageElements();
+    let lo = 0,
+      hi = list.length - 1;
+    const line = surface.scrollTop + Math.min(75, surface.clientHeight / 4);
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (topOf(list[mid]) <= line) lo = mid;
+      else hi = mid - 1;
+    }
+    const el = list[lo];
+    return {
+      page: lo + 1,
+      offset: el ? (surface.scrollTop - topOf(el)) / el.offsetHeight : 0,
+      left: surface.scrollLeft,
+    };
+  }
+  function seek(place) {
+    const el = pageElements()[place.page - 1];
+    surface.scrollLeft = place.left || 0;
+    if (place.end) surface.scrollTop = surface.scrollHeight;
+    else if (el)
+      surface.scrollTop = Math.max(
+        0,
+        topOf(el) + el.offsetHeight * place.offset,
+      );
+    else surface.scrollTop = 0;
+  }
+  const nav = VimPDF.navigation({
+    read: readPlace,
+    seek,
+    size: () => pageElements().length || 1,
+    notice: (text) => dock?.say(text),
+    changed: () => dock?.updateMarks(),
+  });
   function locate() {
     // Both Docs Viewer and the Drive PDF iframe expose the same accessible document.
     const choices = document.querySelectorAll(
@@ -127,11 +184,38 @@
     add(
       "p",
       panel,
-      "j / k    Scroll down / up\nh / l    Scroll left / right\nd / u    Half a screen\ngg / G    Top / bottom\nt    Next theme     p    Original colors\n?    Show or hide controls",
+      "j / k    Scroll down / up\nh / l    Scroll left / right\nd / u    Half a screen\ngg / G    Top / bottom\n42G    Go to page 42\n[ / ]    Previous / next page\nma    Mark this spot in the tab\n\'a    Go to mark a     \'\'    Jump back\nt    Next theme     p    Original colors\n?    Show or hide controls",
     );
+    const marks = add("div", panel);
+    marks.setAttribute("aria-label", "Marks in this tab");
+    function updateMarks() {
+      marks.replaceChildren();
+      for (const [key, position] of nav.marks) {
+        const go = add("button", marks, key + " · " + position.page);
+        go.title = "Jump to mark " + key;
+        go.onclick = () => {
+          nav.recall(key);
+          flip(false);
+          go.blur();
+        };
+      }
+    }
+    const feedback = add("section", shadow);
+    feedback.hidden = true;
+    feedback.setAttribute("role", "status");
+    let noticeTimer;
+    function say(msg) {
+      clearTimeout(noticeTimer);
+      feedback.textContent = msg;
+      feedback.hidden = false;
+      noticeTimer = setTimeout(() => {
+        feedback.hidden = true;
+      }, 2000);
+    }
     const reset = add("button", panel, "Original colors");
     const toggle = add("button", shadow, "Vim");
     toggle.id = "toggle";
+    reset.style.marginTop = "10px";
     toggle.title = "Reading mode and Vim shortcuts (?)";
     toggle.setAttribute("aria-expanded", "false");
     function flip(show = panel.hidden) {
@@ -156,6 +240,8 @@
     document.body.append(host);
     return {
       host,
+      say,
+      updateMarks,
       flip,
       mode,
       ink,
@@ -179,12 +265,18 @@
     };
   }
   function sync() {
-    if (pages?.isConnected && surface?.isConnected && pages.clientWidth) return;
+    if (pages?.isConnected && surface?.isConnected && pages.clientWidth)
+      return jumpToFragment();
     const pair = locate();
     if (!pair) {
       if (dock) dock.host.hidden = true;
       pages = surface = null;
       return;
+    }
+    if (pages !== pair.doc) {
+      nav.reset();
+      dock?.updateMarks();
+      handle.reset();
     }
     pages = pair.doc;
     surface = pair.el;
@@ -196,15 +288,21 @@
       dock.host.hidden = false;
       setTheme(latest);
     }
+    jumpToFragment();
   }
-  const handle = VimPDF.keyboard(() => surface, {
-    t: () => api.cycle(),
-    p: () => api.original(),
-    "?": () => dock.flip(),
-  });
+  const handle = VimPDF.keyboard(
+    () => surface,
+    {
+      t: () => api.cycle(),
+      p: () => api.original(),
+      "?": () => dock.flip(),
+    },
+    nav,
+  );
   window.addEventListener(
     "keydown",
     (event) => {
+      if (VimPDF.typing(event)) return handle.reset();
       if (
         !surface?.isConnected ||
         !surface.clientHeight ||
@@ -252,6 +350,10 @@
   window.addEventListener("pageshow", resume);
   resume();
   window.addEventListener("resize", schedule);
+  window.addEventListener("hashchange", () => {
+    initialPage = pageFragment();
+    schedule();
+  });
   document.addEventListener("load", schedule, true);
   schedule();
 })();

@@ -1,3 +1,11 @@
+import { normalize, countMatches, textRanges } from "./search.mjs";
+import {
+  documentKey,
+  parsePlace,
+  destination,
+  outlineList,
+  pageLinks,
+} from "./navigation.mjs";
 import { driveDrop } from "./drive.mjs";
 import { AssetReader } from "./assets.mjs";
 const $ = (id) => document.getElementById(id);
@@ -7,17 +15,38 @@ const root = document.documentElement,
 let engine,
   task,
   pdf,
-  token = 0,
   sheets = [],
   zoom = 1,
   watched;
+let totalHits = 0,
+  pendingHit = null,
+  scanning = false;
 let queryVersion = 0,
   matchPages = [],
   matchIndex = -1,
   keyword = "",
   lastWidth = 0;
 
+let pending = null,
+  requestId = 0,
+  rotation = 0,
+  fitPage = false,
+  navigateId = 0;
+let placeKey = null,
+  saveTimer,
+  toastTimer,
+  lastHeight = 0;
+function notify(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").hidden = !text;
+  if (text)
+    toastTimer = setTimeout(() => {
+      $("toast").hidden = true;
+    }, 2600);
+}
 function message(text = "") {
+  if (pdf) return notify(text);
   $("notice").textContent = text;
   $("notice").hidden = !text;
 }
@@ -38,17 +67,39 @@ function discard(sheet) {
   sheet.render?.cancel();
   sheet.layer?.cancel();
   sheet.render = sheet.layer = null;
+  sheet.page?.cleanup();
+  sheet.page = null;
   if (sheet.canvas) {
     sheet.canvas.width = sheet.canvas.height = 0;
     sheet.canvas = null;
   }
+  clearPaint(sheet);
+  sheet.runs = null;
+  sheet.textNodes = null;
   sheet.el.replaceChildren();
   sheet.running = false;
 }
+function cancelOpen() {
+  requestId++;
+  pending?.destroy().catch(() => {});
+  pending = null;
+  $("password").close();
+  $("pass").value = "";
+  $("unlock").onsubmit = null;
+}
 function closeFile() {
-  token++;
+  cancelOpen();
+  retire();
+  message();
+  notify("");
+}
+function retire() {
+  flushPlace();
   queryVersion++;
+  navigateId++;
+  clearTimeout(resizing);
   watched?.disconnect();
+  watched = null;
   for (const s of sheets) discard(s);
   sheets = [];
   pdf = null;
@@ -58,15 +109,19 @@ function closeFile() {
     task = null;
   }
   closeSearch();
-  $("password").close();
-  $("pass").value = "";
+  nav.reset();
+  keydown.reset();
+  $("book").close();
+  $("outline").replaceChildren();
+  $("marks").replaceChildren();
+  placeKey = null;
+  $("remember").checked = false;
   $("reader").hidden = $("documentName").hidden = true;
-  document.body.classList.remove("reading");
+  document.body.classList.remove("reading", "focused");
+  $("leaveFocus").hidden = true;
   $("start").hidden = false;
   document.title = "Vim PDF Reader";
-  $("documentName").textContent = "";
-  $("sendName").textContent = "";
-  message();
+  $("documentName").textContent = $("sendName").textContent = "";
 }
 async function library() {
   if (!engine) {
@@ -77,18 +132,18 @@ async function library() {
   }
   return engine;
 }
-async function loadFile(blob, filename) {
-  closeFile();
-  const owner = token;
+async function loadFile(blob, filename, initialPage = 0) {
+  cancelOpen();
+  const owner = requestId;
   try {
     const header = await blob.slice(0, 1024).text();
     if (!header.includes("%PDF-"))
       throw Error("Choose a PDF file. This file has no PDF header.");
-    if (owner !== token) return;
+    if (owner !== requestId) return;
     message("Opening " + filename + " on this device…");
     const [lib, bytes] = await Promise.all([library(), blob.arrayBuffer()]);
-    if (owner !== token) return;
-    task = lib.getDocument({
+    if (owner !== requestId) return;
+    pending = lib.getDocument({
       data: new Uint8Array(bytes),
       BinaryDataFactory: AssetReader,
       useWorkerFetch: false,
@@ -96,8 +151,8 @@ async function loadFile(blob, filename) {
       enableXfa: false,
       disableWorkerRendering: true,
     });
-    task.onPassword = (update, reason) => {
-      if (owner !== token) return;
+    pending.onPassword = (update, reason) => {
+      if (owner !== requestId) return;
       $("why").textContent =
         reason === 2
           ? "Incorrect password. Try again."
@@ -113,12 +168,32 @@ async function loadFile(blob, filename) {
         update(pw);
       };
     };
-    const file = await task.promise;
-    if (owner !== token) return;
+    const file = await pending.promise;
+    if (owner !== requestId) return;
     const first = await file.getPage(1);
-    if (owner !== token) return;
+    if (owner !== requestId) return;
+    const key = documentKey(file, blob.size);
+    if (key && key === placeKey) await flushPlace();
+    if (owner !== requestId) return;
+    const stored = key
+      ? (await chrome.storage.local.get(key).catch(() => ({})))[key]
+      : null;
+    if (owner !== requestId) return;
+    const resume = parsePlace(stored, file.numPages);
+    retire();
+    notify("");
+    message();
+    task = pending;
+    pending = null;
+    $("unlock").onsubmit = null;
     pdf = file;
-    zoom = 1;
+    placeKey = key;
+    $("remember").disabled = !key;
+    $("remember").checked = !!resume;
+
+    rotation = resume?.rotation || 0;
+    fitPage = !!resume?.fitPage;
+    zoom = resume?.zoom || 1;
     lastWidth = 0;
     document.title = filename + " · Vim PDF Reader";
     $("documentName").textContent = filename;
@@ -129,7 +204,10 @@ async function loadFile(blob, filename) {
     $("start").hidden = true;
     document.body.classList.add("reading");
     $("reader").hidden = $("documentName").hidden = false;
-    const initial = first.getViewport({ scale: 1 });
+    const initial = first.getViewport({
+      scale: 1,
+      rotation: (first.rotate + rotation) % 360,
+    });
     const fragment = document.createDocumentFragment();
     for (let i = 1; i <= pdf.numPages; i++) {
       const el = document.createElement("div");
@@ -141,13 +219,32 @@ async function loadFile(blob, filename) {
       sheets.push({ el, num: i, id: 0, ratio: initial.height / initial.width });
     }
     stack.append(fragment);
+    nav.reset(resume?.marks);
     layout(false);
     box.scrollTop = box.scrollLeft = 0;
     box.focus();
+    if (initialPage) go(initialPage);
+    else if (resume) {
+      seek(resume);
+      notify("Resumed at page " + resume.page);
+    }
     position();
+    $("outline").textContent = "Reading outline…";
+    file
+      .getOutline()
+      .then((items) => {
+        if (file !== pdf) return;
+        if (!items?.length)
+          $("outline").textContent = "This PDF has no embedded outline.";
+        else $("outline").replaceChildren(outlineList(items, follow));
+      })
+      .catch(() => {
+        if (file === pdf)
+          $("outline").textContent = "Could not load this outline.";
+      });
   } catch (error) {
-    if (owner !== token) return;
-    closeFile();
+    if (owner !== requestId) return;
+    cancelOpen();
     message(
       "Could not open " +
         filename +
@@ -159,7 +256,12 @@ async function loadFile(blob, filename) {
 function current() {
   let lo = 0,
     hi = sheets.length - 1;
-  const probe = box.scrollTop + box.clientHeight * 0.35;
+  if (
+    box.scrollTop > 0 &&
+    box.scrollHeight - box.clientHeight - box.scrollTop <= 1
+  )
+    return sheets.length;
+  const probe = box.scrollTop + Math.min(75, box.clientHeight * 0.25);
   while (lo < hi) {
     const i = (lo + hi + 1) >> 1;
     if (sheets[i].el.offsetTop - stack.offsetTop <= probe) lo = i;
@@ -167,16 +269,136 @@ function current() {
   }
   return lo + 1;
 }
-function go(n) {
-  const s =
-    sheets[Math.min(sheets.length, Math.max(1, Math.round(n) || 1)) - 1];
-  if (!s) return;
-  box.scrollTop = s.el.offsetTop - stack.offsetTop - 8;
+function place() {
+  const n = current(),
+    el = sheets[n - 1].el;
+  return {
+    page: n,
+    offset:
+      (box.scrollTop - (el.offsetTop - stack.offsetTop)) /
+      Math.max(1, el.offsetHeight),
+    left: box.scrollLeft,
+  };
+}
+function seek(pos) {
+  if (!pdf) return;
+  pendingHit = null;
+  const el = sheets[pos.page - 1]?.el;
+  if (!el) return;
+  $("book").close();
   box.focus({ preventScroll: true });
+  box.scrollLeft = pos.left || 0;
+  box.scrollTop = pos.end
+    ? box.scrollHeight
+    : Math.max(
+        0,
+        el.offsetTop -
+          stack.offsetTop +
+          (pos.offset || 0) * el.offsetHeight -
+          (pos.offset ? 0 : 8),
+      );
   position();
+}
+function flushPlace() {
+  clearTimeout(saveTimer);
+  if (!pdf || !placeKey || !$("remember").checked) return;
+  const state = {
+    ...place(),
+    rotation,
+    zoom,
+    fitPage,
+    marks: Object.fromEntries(nav.marks),
+  };
+  return chrome.storage.local
+    .set({ [placeKey]: state })
+    .catch(() => notify("Chrome could not save this reading position."));
+}
+function queuePlace() {
+  clearTimeout(saveTimer);
+  if (pdf && placeKey && $("remember").checked)
+    saveTimer = setTimeout(flushPlace, 400);
+}
+const nav = VimPDF.navigation({
+  read: place,
+  seek,
+  size: () => sheets.length,
+  notice: notify,
+  changed: () => {
+    flushPlace();
+    if ($("book").open) listMarks();
+  },
+});
+const go = nav.page;
+addEventListener("pagehide", flushPlace);
+$("remember").onchange = async () => {
+  if (!placeKey) return;
+  if ($("remember").checked) flushPlace();
+  else {
+    clearTimeout(saveTimer);
+    try {
+      await chrome.storage.local.remove(placeKey);
+    } catch {
+      $("remember").checked = true;
+      $("saveInfo").textContent = "Could not remove this saved place.";
+    }
+  }
+};
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (
+    area === "local" &&
+    placeKey &&
+    changes[placeKey] &&
+    !changes[placeKey].newValue
+  ) {
+    clearTimeout(saveTimer);
+    $("remember").checked = false;
+  }
+});
+function listMarks() {
+  $("marks").replaceChildren();
+  for (const [letter, point] of [...nav.marks].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const pair = document.createElement("div");
+    pair.className = "markPair";
+    const jump = document.createElement("button");
+    jump.textContent = letter + " · p. " + point.page;
+    jump.onclick = () => nav.recall(letter);
+    const del = document.createElement("button");
+    del.textContent = "×";
+    del.setAttribute("aria-label", "Remove mark " + letter);
+    del.onclick = () => nav.remove(letter);
+    pair.append(jump, del);
+    $("marks").append(pair);
+  }
+  $("addMark").disabled = nav.marks.size >= 26;
+}
+function showBook() {
+  listMarks();
+  $("book").showModal();
+}
+$("places").onclick = showBook;
+$("addMark").onclick = () => {
+  const name = Array.from("abcdefghijklmnopqrstuvwxyz").find(
+    (k) => !nav.marks.has(k),
+  );
+  if (name) nav.mark(name);
+};
+async function follow(dest) {
+  const file = pdf,
+    id = ++navigateId;
+  try {
+    const target = await destination(file, dest, rotation);
+    if (pdf !== file || id !== navigateId) return;
+    if (target) nav.jump(target);
+    else notify("This PDF link has no page destination.");
+  } catch {
+    if (file === pdf) notify("Could not open this PDF destination.");
+  }
 }
 function position() {
   if (!pdf) return;
+  queuePlace();
   if (document.activeElement !== $("page")) $("page").value = current();
   $("progress").style.width =
     (100 * (box.scrollTop + box.clientHeight)) / box.scrollHeight + "%";
@@ -190,13 +412,13 @@ function layout(keep = true) {
     : 0;
   watched?.disconnect();
   lastWidth = box.clientWidth;
+  lastHeight = box.clientHeight;
   const width = Math.max(
     120,
-    Math.floor(
-      Math.min(1060, lastWidth - (innerWidth <= 680 ? 20 : 40)) * zoom,
-    ),
+    Math.floor((lastWidth - (innerWidth <= 680 ? 20 : 40)) * zoom),
   );
-  $("fit").textContent = zoom === 1 ? "Fit" : Math.round(100 * zoom) + "%";
+  $("fit").textContent = zoom === 1 ? "Width" : Math.round(100 * zoom) + "%";
+  $("fullPage").setAttribute("aria-pressed", String(fitPage));
   const instance = new IntersectionObserver(
     (list) => {
       if (watched !== instance) return;
@@ -212,9 +434,11 @@ function layout(keep = true) {
   watched = instance;
   for (const s of sheets) {
     if (s.running) discard(s);
-    s.width = width;
-    s.el.style.width = width + "px";
-    s.el.style.height = Math.ceil(width * s.ratio) + "px";
+    s.width = fitPage
+      ? Math.min(width, Math.max(72, Math.floor((lastHeight - 34) / s.ratio)))
+      : width;
+    s.el.style.width = s.width + "px";
+    s.el.style.height = Math.ceil(s.width * s.ratio) + "px";
     instance.observe(s.el);
   }
   if (anchor)
@@ -229,10 +453,21 @@ async function draw(s) {
   try {
     const page = await pdf.getPage(s.num);
     if (s.id !== id) return;
-    const unit = page.getViewport({ scale: 1 }),
-      scale = s.width / unit.width;
-    const vp = page.getViewport({ scale });
-    s.ratio = vp.height / vp.width;
+    s.page = page;
+    const angle = (page.rotate + rotation) % 360;
+    const unit = page.getViewport({ scale: 1, rotation: angle });
+    s.ratio = unit.height / unit.width;
+    if (fitPage) {
+      s.width = Math.min(
+        Math.max(120, lastWidth - (innerWidth <= 680 ? 20 : 40)),
+        Math.max(72, Math.floor((lastHeight - 34) / s.ratio)),
+      );
+      s.el.style.width = s.width + "px";
+    }
+    const vp = page.getViewport({
+      scale: s.width / unit.width,
+      rotation: angle,
+    });
     const oldHeight = s.el.offsetHeight;
     const above = s.el.offsetTop - stack.offsetTop + oldHeight < box.scrollTop;
     s.el.style.height = Math.ceil(vp.height) + "px";
@@ -265,13 +500,25 @@ async function draw(s) {
     text.style.setProperty("--scale-factor", String(vp.scale));
     text.style.setProperty("--user-unit", String(vp.userUnit));
     s.el.replaceChildren(canvas, text);
+    page
+      .getAnnotations({ intent: "display" })
+      .then((items) => {
+        if (s.id !== id || !items.length) return;
+        s.el.append(pageLinks(items, vp, follow));
+      })
+      .catch(() => {});
+
+    const data = await page.getTextContent();
+    if (s.id !== id) return;
+    s.runs = data.items.filter((t) => typeof t.str === "string");
     s.layer = new engine.TextLayer({
-      textContentSource: page.streamTextContent(),
+      textContentSource: data,
       container: text,
       viewport: vp,
     });
     await s.layer.render();
     if (s.id === id) {
+      s.textNodes = s.layer.textDivs;
       s.layer = null;
       highlight(s);
     }
@@ -281,99 +528,220 @@ async function draw(s) {
       s.el.textContent = "Could not display page " + s.num + ".";
   }
 }
-function highlight(s) {
-  for (const el of s.el.querySelectorAll(".textLayer span")) {
-    el.classList.toggle(
-      "hit",
-      Boolean(keyword) && el.textContent.toLowerCase().includes(keyword),
-    );
+const paint = globalThis.CSS?.highlights;
+const allHits = paint ? new Highlight() : null;
+const activeHit = paint ? new Highlight() : null;
+if (paint) {
+  activeHit.priority = 2;
+  paint.set("vpr-hits", allHits);
+  paint.set("vpr-current", activeHit);
+}
+function clearPaint(sheet) {
+  for (const range of sheet.ranges || []) {
+    if (!range) continue;
+    allHits?.delete(range);
+    activeHit?.delete(range);
+    if (!paint)
+      range.startContainer.parentElement?.classList.remove("hit", "activeHit");
   }
+  sheet.ranges = null;
+}
+function selectedHit() {
+  if (matchIndex < 0) return null;
+  let lo = 0,
+    hi = matchPages.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (matchPages[mid].first <= matchIndex) lo = mid;
+    else hi = mid - 1;
+  }
+  const part = matchPages[lo];
+  return part ? { page: part.page, index: matchIndex - part.first } : null;
+}
+function focusHit(s) {
+  const hit = selectedHit();
+  if (!hit || hit.page !== s.num) return;
+  const range = s.ranges?.[hit.index];
+  if (!range) return;
+  activeHit?.clear();
+  if (paint) activeHit.add(range);
+  else range.startContainer.parentElement?.classList.add("activeHit");
+  if (pendingHit === matchIndex) {
+    pendingHit = null;
+    const rect = range.getBoundingClientRect?.(),
+      view = box.getBoundingClientRect();
+    if (rect?.height > 0) {
+      box.scrollTop += rect.top - view.top - box.clientHeight * 0.33;
+      if (rect.left < view.left || rect.right > view.right)
+        box.scrollLeft += rect.left - view.left - 24;
+    }
+  }
+}
+function highlight(s) {
+  clearPaint(s);
+  if (!keyword || !s.textNodes || !s.runs) return;
+  s.ranges = textRanges(s.runs, s.textNodes, keyword);
+  for (const range of s.ranges) {
+    if (!range) continue;
+    if (paint) allHits.add(range);
+    else range.startContainer.parentElement?.classList.add("hit");
+  }
+  focusHit(s);
 }
 function changeZoom(next) {
   const z = Math.max(0.4, Math.min(4, Math.round(next * 100) / 100));
-  if (zoom === z) return;
+  if (zoom === z && !fitPage) return;
+  fitPage = false;
   zoom = z;
   layout();
 }
 let resizing;
 new ResizeObserver(() => {
   clearTimeout(resizing);
-  if (pdf && Math.abs(box.clientWidth - lastWidth) > 24)
+  if (
+    pdf &&
+    (Math.abs(box.clientWidth - lastWidth) > 4 ||
+      (fitPage && Math.abs(box.clientHeight - lastHeight) > 4))
+  )
     resizing = setTimeout(() => layout(), 100);
 }).observe(box);
 box.addEventListener("scroll", position, { passive: true });
+for (const event of ["wheel", "pointerdown", "touchstart"])
+  box.addEventListener(
+    event,
+    () => {
+      pendingHit = null;
+    },
+    { passive: true },
+  );
 function findText() {
   $("search").hidden = false;
   $("query").focus();
   $("query").select();
 }
-function closeSearch() {
+function resetMatches() {
   queryVersion++;
+  scanning = false;
+  totalHits = 0;
+  pendingHit = null;
   keyword = "";
   matchPages = [];
   matchIndex = -1;
+  for (const s of sheets) if (s.ranges) clearPaint(s);
+  allHits?.clear();
+  activeHit?.clear();
+  $("result").textContent = "";
+}
+function closeSearch() {
+  resetMatches();
   $("query").value = "";
   $("search").hidden = true;
-  $("result").textContent = "";
-  for (const el of stack.querySelectorAll(".hit")) el.classList.remove("hit");
-  if (pdf) box.focus();
+  if (pdf) box.focus({ preventScroll: true });
 }
 function progressLabel() {
-  $("result").textContent = matchPages.length
-    ? matchIndex + 1 + " / " + matchPages.length + " pages"
-    : "No matches";
+  $("result").textContent = totalHits
+    ? matchIndex +
+      1 +
+      " / " +
+      totalHits +
+      (totalHits === 1 ? " match" : " matches") +
+      (scanning ? "…" : "")
+    : scanning
+      ? "Searching…"
+      : "No matches";
+}
+function selectMatch(index) {
+  if (!totalHits) return;
+  if (!paint) stack.querySelector(".activeHit")?.classList.remove("activeHit");
+  activeHit?.clear();
+  matchIndex = (index + totalHits) % totalHits;
+  const hit = selectedHit();
+  go(hit.page);
+  pendingHit = matchIndex;
+  focusHit(sheets[hit.page - 1]);
+  progressLabel();
 }
 function nextResult(step) {
-  if (!matchPages.length) {
+  if (!totalHits) {
     findText();
     return;
   }
-  matchIndex = (matchIndex + step + matchPages.length) % matchPages.length;
-  go(matchPages[matchIndex]);
-  progressLabel();
+  selectMatch(matchIndex + step);
 }
-async function search() {
-  const word = $("query").value.toLowerCase().trim();
+async function search(step = 1) {
+  const word = normalize($("query").value).trim();
   if (!word) {
     closeSearch();
     return;
   }
-  if (word === keyword && matchPages.length) {
-    nextResult(1);
+  if (word === keyword && (scanning || totalHits)) {
+    if (totalHits) nextResult(step);
     return;
   }
+  resetMatches();
   keyword = word;
-  matchPages = [];
-  matchIndex = -1;
-  const version = ++queryVersion;
+  const version = queryVersion;
   for (const s of sheets) if (s.running) highlight(s);
   const file = pdf;
-  $("result").textContent = "Searching…";
-  for (let n = 1; n <= file.numPages; n++) {
+  scanning = true;
+  progressLabel();
+  let textFound = false,
+    unavailable = 0;
+  for (let page = 1; page <= file.numPages; page++) {
     if (version !== queryVersion) return;
-    let contents;
-    try {
-      contents = await (await file.getPage(n)).getTextContent();
-    } catch {
-      continue;
-    }
-    if (version !== queryVersion) return;
-    const body = contents.items
-      .map((i) => i.str || "")
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .toLowerCase();
-    if (body.includes(word)) {
-      matchPages.push(n);
-      if (matchIndex < 0) {
-        matchIndex = 0;
-        go(n);
+    let runs = sheets[page - 1].runs;
+    if (!runs) {
+      try {
+        const raw = await (await file.getPage(page)).getTextContent();
+        runs = raw.items.filter((r) => typeof r.str === "string");
+      } catch {
+        unavailable++;
+        continue;
       }
-      progressLabel();
     }
+    if (version !== queryVersion) return;
+    if (runs.some((r) => r.str.trim())) textFound = true;
+    const count = countMatches(runs, word);
+    if (count) {
+      matchPages.push({ page, first: totalHits });
+      totalHits += count;
+      if (matchIndex < 0 && step > 0) selectMatch(0);
+      else if (matchIndex >= 0) progressLabel();
+    }
+    if (page % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  if (version === queryVersion) progressLabel();
+  if (version !== queryVersion) return;
+  scanning = false;
+  if (totalHits && matchIndex < 0) selectMatch(totalHits - 1);
+  progressLabel();
+  if (!textFound && !unavailable) $("result").textContent = "No text layer";
+  if (unavailable)
+    notify("Search skipped " + unavailable + " unreadable page(s).");
 }
+$("query").oninput = resetMatches;
+function togglePage() {
+  fitPage = !fitPage;
+  zoom = 1;
+  layout();
+}
+function rotate(amount) {
+  rotation = (rotation + amount + 360) % 360;
+  for (const s of sheets) s.ratio = 1 / s.ratio;
+  layout();
+  notify(rotation + "°");
+}
+function focusMode() {
+  $("leaveFocus").hidden = !document.body.classList.toggle("focused");
+  box.focus({ preventScroll: true });
+  if (fitPage) layout();
+}
+function dismiss() {
+  if (!$("search").hidden) closeSearch();
+  else if (!$("leaveFocus").hidden) focusMode();
+}
+$("rotate").onclick = () => rotate(90);
+$("fullPage").onclick = togglePage;
+$("focus").onclick = $("leaveFocus").onclick = focusMode;
 function move(delta) {
   go(current() + delta);
 }
@@ -383,10 +751,66 @@ function help() {
 function choose() {
   $("file").click();
 }
-$("password").oncancel = closeFile;
-$("cancel").onclick = closeFile;
+$("password").oncancel = $("cancel").onclick = () => {
+  cancelOpen();
+  message();
+};
 $("help").onclick = help;
 $("choose").onclick = choose;
+$("demo").onclick = async () => {
+  cancelOpen();
+  const id = requestId;
+  try {
+    const response = await fetch(chrome.runtime.getURL("practice.pdf"));
+    if (!response.ok) throw Error();
+    const sample = await response.blob();
+    if (id === requestId) await loadFile(sample, "Practice.pdf");
+  } catch {
+    if (id === requestId)
+      message(
+        "Could not load the sample. Check that practice.pdf is in the extension folder.",
+      );
+  }
+};
+async function placeKeys() {
+  const area = chrome.storage.local;
+  const keys = area.getKeys
+    ? await area.getKeys()
+    : Object.keys(await area.get(null));
+  return keys.filter((k) => k.startsWith("place:"));
+}
+async function savedCount() {
+  const count = (await placeKeys()).length;
+  $("savedCount").textContent =
+    count === 0
+      ? "No PDFs have a saved place on this device."
+      : count === 1
+        ? "One PDF has a saved place on this device."
+        : count + " PDFs have saved places on this device.";
+  $("forget").hidden = !count;
+}
+$("prefs").ontoggle = async () => {
+  if (!$("prefs").open) return;
+  const commands = await chrome.commands.getAll();
+  const binding = (name) =>
+    commands.find((c) => c.name === name)?.shortcut || "Unassigned";
+  $("bindings").textContent =
+    "Open current PDF  ·  " +
+    binding("_execute_action") +
+    "     /     Files and settings  ·  " +
+    binding("open-library");
+  await savedCount();
+};
+$("forget").onclick = () => $("confirmClear").showModal();
+$("clearPlaces").onclick = async () => {
+  try {
+    const keys = await placeKeys();
+    if (keys.length) await chrome.storage.local.remove(keys);
+    await savedCount();
+  } catch {
+    message("Could not clear all saved places. Try again.");
+  }
+};
 $("home").onclick = $("back").onclick = closeFile;
 $("file").onchange = () => {
   const f = $("file").files[0];
@@ -395,13 +819,20 @@ $("file").onchange = () => {
 };
 $("prev").onclick = () => move(-1);
 $("next").onclick = () => move(1);
-$("page").onchange = () => go($("page").valueAsNumber);
+function finishPageEdit(cancel = false) {
+  const input = $("page");
+  const target = input.valueAsNumber;
+  // Restore the last valid value before focus changes can fire "change".
+  input.value = String(current());
+  if (!cancel && Number.isFinite(target) && target !== current()) go(target);
+  else box.focus({ preventScroll: true });
+}
+$("page").onchange = () => finishPageEdit();
 $("page").onkeydown = (e) => {
-  if (e.key === "Enter") go($("page").valueAsNumber);
-  if (e.key === "Escape") {
-    box.focus();
-    position();
-  }
+  if (e.key !== "Enter" && e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  finishPageEdit(e.key === "Escape");
 };
 $("minus").onclick = () => changeZoom(zoom / 1.2);
 $("plus").onclick = () => changeZoom(zoom * 1.2);
@@ -409,12 +840,12 @@ $("fit").onclick = () => changeZoom(1);
 $("original").onclick = theme.original;
 $("find").onclick = findText;
 $("closeFind").onclick = closeSearch;
-$("findPrev").onclick = () => nextResult(-1);
+$("findPrev").onclick = () => search(-1);
 $("findNext").onclick = () => search();
 $("query").onkeydown = (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
-    if (e.shiftKey) nextResult(-1);
+    if (e.shiftKey) search(-1);
     else search();
   }
   if (e.key === "Escape") closeSearch();
@@ -422,25 +853,50 @@ $("query").onkeydown = (e) => {
 $("saveDrive").onclick = () => $("driveHelp").showModal();
 $("myDrive").onclick = $("toDrive").onclick = driveDrop;
 
-const keydown = VimPDF.keyboard(() => (pdf ? box : null), {
-  t: theme.cycle,
-  p: theme.original,
-  "?": help,
-  "/": findText,
-  n: () => nextResult(1),
-  N: () => nextResult(-1),
-  "[": () => move(-1),
-  "]": () => move(1),
-  "+": () => changeZoom(zoom * 1.2),
-  "=": () => changeZoom(zoom * 1.2),
-  "-": () => changeZoom(zoom / 1.2),
-  0: () => changeZoom(1),
-  o: choose,
-  Escape: closeSearch,
-});
+const keydown = VimPDF.keyboard(
+  () => (pdf ? box : null),
+  {
+    t: theme.cycle,
+    p: theme.original,
+    "?": help,
+    "/": findText,
+    n: () => nextResult(1),
+    N: () => nextResult(-1),
+    "+": () => changeZoom(zoom * 1.2),
+    "=": () => changeZoom(zoom * 1.2),
+    "-": () => changeZoom(zoom / 1.2),
+    0: () => changeZoom(1),
+    o: choose,
+    b: showBook,
+    r: () => rotate(90),
+    R: () => rotate(-90),
+    f: togglePage,
+    F: focusMode,
+    Escape: dismiss,
+  },
+  nav,
+);
 addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]") || VimPDF.typing(e)) return;
-  if (pdf) return keydown(e);
+  if (document.querySelector("dialog[open]")) return keydown.reset();
+  if (
+    pdf &&
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    !e.isComposing &&
+    !e.defaultPrevented &&
+    e.key === "f"
+  ) {
+    e.preventDefault();
+    keydown.reset();
+    findText();
+    return;
+  }
+  if (VimPDF.typing(e)) return keydown.reset();
+  if (pdf) {
+    if (["j", "k", "d", "u", " ", "h", "l"].includes(e.key)) pendingHit = null;
+    return keydown(e);
+  }
   if (e.key === "t") theme.cycle();
   if (e.key === "?") help();
   if (e.key === "o") choose();
@@ -464,13 +920,26 @@ addEventListener("drop", (e) => {
   if (document.querySelector("dialog[open]")) return;
   const files = e.dataTransfer.files;
   if (files.length === 1) return loadFile(files[0], files[0].name);
+  if (files.length > 1) return message("Drop one PDF at a time.");
   const link = e.dataTransfer
     .getData("text/uri-list")
     .split(/\r?\n/)
     .find((s) => s && !s.startsWith("#"));
-  closeFile();
-  if (files.length > 1) message("Drop one PDF at a time.");
-  else if (link) {
+  if (link) {
+    if (pdf) {
+      if (!["web", "drive", "viewer"].includes(PdfRoutes.inspect(link).kind))
+        return notify("Drop a PDF or open the link in a new tab.");
+      const pointer = crypto.randomUUID();
+      chrome.storage.session
+        .set({ [pointer]: { value: link, created: Date.now() } })
+        .then(() =>
+          chrome.tabs.create({
+            url: chrome.runtime.getURL("reader.html#" + pointer),
+          }),
+        )
+        .catch(() => notify("Could not open a new tab for this link."));
+      return;
+    }
     $("address").value = link;
     $("address").focus();
     message("Check that this link is public before opening it in Google.");
@@ -574,13 +1043,14 @@ async function init() {
       await loadFile(
         await response.blob(),
         decodeURIComponent(new URL(info.url).pathname.split("/").pop()),
+        info.page,
       );
     } catch {
       message(
         "Drop the local file here, or enable Allow access to file URLs in the extension’s Chrome settings.",
       );
     }
-  } else if (info.kind === "web") {
+  } else if (["web", "drive", "viewer"].includes(info.kind)) {
     $("address").value = info.url;
     $("address").focus();
   }

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import { unzipSync } from "fflate";
+import { names } from "./contents.mjs";
 const file = "downloads/vim-pdf-reader.zip",
   zip = readFileSync(file);
 assert.equal(
@@ -21,7 +22,11 @@ assert.equal(
 const folder = mkdtempSync(join(tmpdir(), "vim-pdf-"));
 try {
   const files = unzipSync(zip);
-  assert.ok(files["manifest.json"]);
+  assert.deepEqual(
+    Object.keys(files).sort(),
+    names,
+    "Unexpected or missing files in the install ZIP",
+  );
   for (const [name, bytes] of Object.entries(files)) {
     assert.ok(
       /^(?:[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(name),
