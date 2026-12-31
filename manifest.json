@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vim PDF Reader",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minimum_chrome_version": "130",
   "description": "Open public PDFs in Google Docs Viewer, read dropped files offline, and use Vim keys and color themes in Google Drive.",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
