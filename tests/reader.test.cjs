@@ -398,6 +398,62 @@ test("Local PDF reader integration", async (t) => {
     },
   );
   await t.test(
+    "Search line-wrapped words and compounds without changing selectable text",
+    async () => {
+      const sample = await PDFDocument.create();
+      for (const lines of [
+        ["infer-", "ence and inference"],
+        ["state-", "of-the-art and state-of-the-art"],
+        ["state-of-the-art"],
+      ]) {
+        const page = sample.addPage([450, 600]);
+        page.drawText(lines.join("\n"), { x: 30, y: 300, lineHeight: 24 });
+      }
+      drop(new File([await sample.save()], "wrap-test.pdf"));
+      await until(
+        () => $("stack").querySelectorAll(".textLayer span").length >= 5,
+      );
+      const active = () => [...CSS.highlights.get("vpr-current")][0];
+      const text = () =>
+        Array.from(
+          $("stack").querySelectorAll(".textLayer span"),
+          (s) => s.textContent,
+        );
+      const original = text();
+      assert.ok(original.includes("infer-"));
+      assert.ok(original.includes("state-"));
+      async function find(term, result) {
+        key("/");
+        $("query").value = term;
+        key("Enter", $("query"));
+        await until(() => $("result").textContent === result);
+      }
+      await find("inference", "1 / 2 matches");
+      assert.equal(active().startContainer.textContent, "infer-");
+      assert.equal(active().endContainer.textContent, "ence and inference");
+      assert.equal(active().endOffset, 4);
+      key("n");
+      assert.equal(active().toString(), "inference");
+      key("N");
+      assert.equal(active().startContainer.textContent, "infer-");
+      key("Escape");
+      await find("state-of-the-art", "1 / 3 matches");
+      assert.equal($("page").value, "2");
+      assert.equal(active().startContainer.textContent, "state-");
+      key("n");
+      assert.equal(active().toString(), "state-of-the-art");
+      key("n");
+      assert.equal($("page").value, "3");
+      key("Escape");
+      // A hyphen inside a line is never treated as a wrap.
+      await find("stateof-the-art", "1 / 1 match");
+      assert.equal($("page").value, "2");
+      key("Escape");
+      assert.deepEqual(text(), original);
+      $("back").click();
+    },
+  );
+  await t.test(
     "Report missing bindings and clear only saved places",
     async () => {
       const prefs = w.chrome.prefs;

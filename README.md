@@ -109,7 +109,7 @@ Most shortcuts leave text fields, menus and browser key combinations alone. If a
 
 ## Limits and checks
 
-Google may decline large, password-protected, expiring or restricted URLs. Use the local reader for those files. Scans need a text layer for search. The local reader displays documents and selectable text. It does not run embedded document scripts, perform OCR, edit files or submit PDF forms. The Google integration depends on the viewer’s page structure. If controls disappear after a Google update, open the PDF locally.
+Google may decline large, password-protected, expiring or restricted URLs. Use the local reader for those files. Scans need a text layer for search. Short searches find words split by a printed hyphen at a PDF line break (for example, `infer-` followed by `ence`). Search can find both spellings because the PDF does not always distinguish a wrapped word from an intentional compound. Hyphens within a line remain literal. Selected and copied text stays as supplied by the PDF. The local reader displays documents and selectable text. It does not run embedded document scripts, perform OCR, edit files or submit PDF forms. The Google integration depends on the viewer’s page structure. If controls disappear after a Google update, open the PDF locally.
 
 The automated checks use bundled PDF.js and real canvas rendering. They simulate browser layout, Chrome APIs and Google’s viewer structure. They exercise the included sample, generated documents up to 216 pages, password prompts, same-page matches, rotating link targets, saved marks, site permissions and all 15 ink colors. A live installation still needs a check on your Chrome version. The [manual checks](docs/CHECKS.md) use a public guide and a test file.
 
@@ -120,9 +120,12 @@ Use Node.js 24 or later for development only. Run these commands at the reposito
 ```sh
 npm ci --ignore-scripts
 npm run verify
+# Optional actual browser regression for developers
+npx playwright-core install chromium
+npm run test:browser
 ```
 
-The verification command runs the source tests, builds the package and checks the ZIP. The package script includes only the runtime allowlist, assets and notices. The ZIP check verifies the digest, compares every packaged file to the source and reruns the tests on a fresh extraction. The practice PDF is included. Only developers rebuilding it need Python and ReportLab for `python3 scripts/demo.py`. To regenerate the palette guide, run `node scripts/palette.mjs`. To update the vendor files, use an unpacked copy of the exact pdfjs-dist version pinned in `scripts/vendor.mjs` and run `node scripts/vendor.mjs /path/to/package`. Review the licenses and run the tests again.
+The verification command runs the source tests, builds the package and checks the ZIP. The package script includes only the runtime allowlist, assets and notices. The ZIP check verifies the digest, compares every packaged file to the source and reruns the tests on a fresh extraction. The browser regression loads the built ZIP in an isolated Chromium profile, opens a generated three-page PDF, and checks real text search, keyboard navigation and highlight ranges. It does not use a signed-in session or network PDFs. Set `CHROMIUM_PATH` to test a compatible local Chromium executable instead. The practice PDF is included. Only developers rebuilding it need Python and ReportLab for `python3 scripts/demo.py`. To regenerate the palette guide, run `node scripts/palette.mjs`. To update the vendor files, use an unpacked copy of the exact pdfjs-dist version pinned in `scripts/vendor.mjs` and run `node scripts/vendor.mjs /path/to/package`. Review the licenses and run the tests again.
 
 ## References
 
