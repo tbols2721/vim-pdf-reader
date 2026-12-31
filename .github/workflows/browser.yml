@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -20,5 +21,64 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run verify
       - run: git diff --exit-code -- downloads/
+      - name: Require a new version for changed deployment bytes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          previous="$(git show "$BASE_SHA:manifest.json" | jq -er '.version')"
+          current="$(jq -er '.version' manifest.json)"
+          if [[ "$previous" == "$current" ]] && ! git diff --quiet "$BASE_SHA" HEAD -- downloads/vim-pdf-reader.zip; then
+            echo "Runtime assets changed. Bump manifest and package versions and regenerate ZIP." >&2
+            exit 1
+          fi
       - run: npx playwright-core install --with-deps chromium
       - run: npm run test:browser
+      - name: Verify clean tracked checkout loads and reloads
+        run: |
+          mkdir -p "$RUNNER_TEMP/vim-pdf-checkout"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/vim-pdf-checkout"
+          VIM_PDF_ROOT="$RUNNER_TEMP/vim-pdf-checkout" npm run test:browser -- --source
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: vim-pdf-reader-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish verified version or verify existing immutable assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.version' manifest.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          cd downloads
+          sha256sum -c vim-pdf-reader.zip.sha256
+          if gh release view "$tag" >/dev/null 2>&1; then
+            dest="$(mktemp -d)"
+            gh release download "$tag" --pattern 'vim-pdf-reader.zip*' --dir "$dest"
+            cmp vim-pdf-reader.zip "$dest/vim-pdf-reader.zip"
+            cmp vim-pdf-reader.zip.sha256 "$dest/vim-pdf-reader.zip.sha256"
+            echo "Release $tag already contains identical verified assets."
+          else
+            # Never attach new bytes to an existing version tag.
+            if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+              echo "Tag $tag exists without a verified release. Resolve manually or bump version." >&2
+              exit 1
+            else
+              status=$?
+              [[ "$status" == 2 ]]
+            fi
+            gh release create "$tag" vim-pdf-reader.zip vim-pdf-reader.zip.sha256 \
+              --target "$GITHUB_SHA" --title "Vim PDF Reader $version" --generate-notes
+          fi

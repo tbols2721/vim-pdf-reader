@@ -10,17 +10,25 @@ const root = path.resolve(__dirname, "..");
 
 async function check() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vim-pdf-browser-"));
-  let context;
+  let context, originalManifest, manifestPath;
   try {
-    const dir = path.join(folder, "extension");
-    const zip = fs.readFileSync(
-      path.join(root, "downloads/vim-pdf-reader.zip"),
-    );
-    for (const [name, bytes] of Object.entries(unzipSync(zip))) {
-      assert.match(name, /^(?:[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
-      const destination = path.join(dir, name);
-      fs.mkdirSync(path.dirname(destination), { recursive: true });
-      fs.writeFileSync(destination, bytes);
+    const source = process.argv.includes("--source");
+    const dir = source
+      ? process.env.VIM_PDF_ROOT || root
+      : path.join(folder, "extension");
+    if (!source) {
+      const zip = fs.readFileSync(
+        path.join(root, "downloads/vim-pdf-reader.zip"),
+      );
+      for (const [name, bytes] of Object.entries(unzipSync(zip))) {
+        assert.match(
+          name,
+          /^(?:[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/,
+        );
+        const destination = path.join(dir, name);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.writeFileSync(destination, bytes);
+      }
     }
     const sample = await PDFDocument.create();
     for (const lines of [
@@ -158,11 +166,81 @@ async function check() {
       0,
     );
     assert.deepEqual(errors, []);
+    if (source) {
+      await page.evaluate(() =>
+        chrome.storage.local.set({ unpackedReloadProbe: "preserved" }),
+      );
+      // Only mutate a dedicated test checkout, never the developer's source.
+      let updatedVersion;
+      if (process.env.VIM_PDF_ROOT) {
+        manifestPath = path.join(dir, "manifest.json");
+        originalManifest = fs.readFileSync(manifestPath);
+        const manifest = JSON.parse(originalManifest);
+        updatedVersion = manifest.version + ".1";
+        manifest.version = updatedVersion;
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      }
+      const management = await context.newPage();
+      await management.goto("chrome://extensions/");
+      const card = management
+        .locator("extensions-item")
+        .filter({ hasText: "Vim PDF Reader" });
+      await card.waitFor({ state: "visible" });
+      // Chromium's management UI uses a developer-mode toggle and a
+      // reload icon on the unpacked extension card.
+      const developer = management.locator("#devMode");
+      if ((await developer.getAttribute("aria-pressed")) === "false")
+        await developer.click();
+      await card.locator("#dev-reload-button").click();
+
+      const reopened = await context.newPage();
+      // The reload unloads the old worker before the extension becomes
+      // available again. Retry only this transient navigation failure.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await reopened.goto(
+            "chrome-extension://" + extension + "/reader.html",
+          );
+          break;
+        } catch (error) {
+          if (attempt >= 40 || !String(error).includes("ERR_BLOCKED_BY_CLIENT"))
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+      assert.equal(await reopened.evaluate(() => chrome.runtime.id), extension);
+      if (updatedVersion)
+        assert.equal(
+          await reopened.evaluate(() => chrome.runtime.getManifest().version),
+          updatedVersion,
+        );
+      assert.equal(
+        await reopened.evaluate(
+          async () =>
+            (await chrome.storage.local.get("unpackedReloadProbe"))
+              .unpackedReloadProbe,
+        ),
+        "preserved",
+      );
+      await reopened.locator("#choose").waitFor({ state: "visible" });
+      await reopened.locator("#file").setInputFiles(fixture);
+      await reopened.locator("#reader").waitFor({ state: "visible" });
+      await reopened.waitForFunction(() =>
+        [...document.querySelectorAll(".textLayer span")].some(
+          (s) => s.textContent === "infer-",
+        ),
+      );
+      console.log(
+        "Unpacked extension reload: same extension ID, storage and PDF rendering passed.",
+      );
+    }
     console.log(
-      "Packaged Chrome extension: real PDF.js rendering, keyboard search, highlight geometry, and text preservation passed.",
+      (source ? "Unpacked" : "Packaged") +
+        " Chrome extension: real PDF.js rendering, keyboard search, highlight geometry, and text preservation passed.",
     );
   } finally {
     if (context) await context.close();
+    if (originalManifest) fs.writeFileSync(manifestPath, originalManifest);
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }

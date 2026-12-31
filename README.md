@@ -1,6 +1,6 @@
 # Vim PDF Reader
 
-[**Download Vim PDF Reader 1.1.0 for Chrome**](https://github.com/tbols2721/vim-pdf-reader/raw/refs/heads/main/downloads/vim-pdf-reader.zip) · [SHA-256](downloads/vim-pdf-reader.zip.sha256) · [Keyboard shortcuts](#keyboard-shortcuts)
+[**Download Vim PDF Reader 1.1.1 for Chrome**](https://github.com/tbols2721/vim-pdf-reader/raw/refs/heads/main/downloads/vim-pdf-reader.zip) · [SHA-256](downloads/vim-pdf-reader.zip.sha256) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 Use the same Vim keys to read public PDFs in Google Docs Viewer, private PDFs in Google Drive, and local PDFs offline. Drag a PDF onto the reader to start. No build step, API key, or separate Vim extension is required.
 
@@ -13,7 +13,17 @@ Use the same Vim keys to read public PDFs in Google Docs Viewer, private PDFs in
 3. Drop the ZIP onto the page. If Chrome does not accept it, unzip the file into a permanent folder, select **Load unpacked**, and choose the folder that contains `manifest.json`.
 4. Pin **Vim PDF Reader** in Chrome’s Extensions menu. Reload any Google PDF tabs that were already open.
 
-You can also load the root of a checkout directly. To update, replace the files in the same folder and select **Reload** on the extension card. Chrome manages keyboard conflicts at `chrome://extensions/shortcuts`. This project is distributed through GitHub.
+### Git checkout (recommended for updates)
+
+```sh
+git clone https://github.com/tbols2721/vim-pdf-reader.git
+```
+
+Open `chrome://extensions`, enable Developer mode, then drag the **vim-pdf-reader** folder onto the page (or choose **Load unpacked** and select that folder). Select the repository root containing `manifest.json`, not `downloads/`. PDF.js and its assets are already tracked. No Node.js, package extraction, or build is required.
+
+For each update, run `git pull --ff-only` from the same checkout, then select **Reload** on the extension card. Refresh open reader/Google PDF tabs. Keep the same absolute folder path to retain the unpacked extension ID and its local stored settings. Installing a different folder or ZIP can create a separate extension ID; do not remove the old installation until you have accounted for saved settings.
+
+The pipeline tests both the clean checkout and the packaged extension, verifies the committed ZIP and SHA-256, and publishes a [versioned GitHub release](https://github.com/tbols2721/vim-pdf-reader/releases) after a version bump on main. Existing release assets are not replaced. Chrome manages keyboard conflicts at `chrome://extensions/shortcuts`. This project is distributed through GitHub.
 
 ## Try it in one minute
 
@@ -123,9 +133,10 @@ npm run verify
 # Optional actual browser regression for developers
 npx playwright-core install chromium
 npm run test:browser
+npm run test:browser -- --source
 ```
 
-The verification command runs the source tests, builds the package and checks the ZIP. The package script includes only the runtime allowlist, assets and notices. The ZIP check verifies the digest, compares every packaged file to the source and reruns the tests on a fresh extraction. The browser regression loads the built ZIP in an isolated Chromium profile, opens a generated three-page PDF, and checks real text search, keyboard navigation and highlight ranges. It does not use a signed-in session or network PDFs. Set `CHROMIUM_PATH` to test a compatible local Chromium executable instead. The practice PDF is included. Only developers rebuilding it need Python and ReportLab for `python3 scripts/demo.py`. To regenerate the palette guide, run `node scripts/palette.mjs`. To update the vendor files, use an unpacked copy of the exact pdfjs-dist version pinned in `scripts/vendor.mjs` and run `node scripts/vendor.mjs /path/to/package`. Review the licenses and run the tests again.
+The verification command runs the source tests, builds the package and checks the ZIP. The package script includes only the runtime allowlist, assets and notices. The ZIP check verifies the digest, compares every packaged file to the source and reruns the tests on a fresh extraction. The browser regression loads the built ZIP or the clean checkout in an isolated Chromium profile, opens a generated three-page PDF, and checks real text search, keyboard navigation and highlight ranges. It does not use a signed-in session or network PDFs. Set `CHROMIUM_PATH` to test a compatible local Chromium executable instead. The practice PDF is included. Only developers rebuilding it need Python and ReportLab for `python3 scripts/demo.py`. To regenerate the palette guide, run `node scripts/palette.mjs`. To update the vendor files, use an unpacked copy of the exact pdfjs-dist version pinned in `scripts/vendor.mjs` and run `node scripts/vendor.mjs /path/to/package`. Review the licenses and run the tests again.
 
 ## References
 
