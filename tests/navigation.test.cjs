@@ -310,3 +310,43 @@ test("Search highlights decomposed accents split between spans, and Unicode case
     ],
   ]);
 });
+
+test("Wrap aliases preserve literal queries, offsets, and non-endpoint hyphens", async () => {
+  const { normalize, countMatches, matchLocations, textRanges } =
+    await load("search.mjs");
+  const runs = [
+    { str: "Café  co-", hasEOL: true },
+    { str: "oper-", hasEOL: true },
+    { str: "ation (x+y) co-operation" },
+    { str: " end-", hasEOL: true },
+    { str: "  note" },
+  ];
+  const term = normalize("Café cooperation (x+y)");
+  assert.equal(countMatches(runs, term), 1);
+  assert.deepEqual(matchLocations(runs, term), [
+    [
+      [0, 0],
+      [2, 11],
+    ],
+  ]);
+  // A query can preserve one hyphen and omit a discretionary one.
+  assert.equal(countMatches(runs, "co-operation"), 2);
+  assert.equal(countMatches(runs, "cooper- ation"), 1);
+  assert.equal(countMatches(runs, "endnote"), 0);
+  assert.equal(countMatches(runs, "x.y"), 0);
+  const w = fixture("<div></div>");
+  const nodes = runs.map(({ str }) => {
+    const span = w.document.createElement("span");
+    span.textContent = str;
+    w.document.body.append(span);
+    return span;
+  });
+  const ranges = textRanges(runs, nodes, term);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0].toString(), "Café  co-oper-ation (x+y)");
+  assert.equal(countMatches([{ str: "a\ufdd0b" }], "a b"), 0);
+  // Long input still uses the original literal search path.
+  const long = "x".repeat(1025);
+  assert.equal(countMatches([{ str: long }, ...runs], long), 1);
+  w.close();
+});

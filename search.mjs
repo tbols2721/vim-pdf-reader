@@ -9,18 +9,50 @@ export function normalize(text) {
 }
 const rawText = (runs) =>
   runs.map((r) => r.str + (r.hasEOL ? "\n" : "")).join("");
-function* occurrences(body, term) {
+// A printed hyphen at a line break is ambiguous: the PDF may wrap a
+// single word or contain a deliberate compound. Search both spellings.
+// Mark only letter-hyphen-EOL-letter sequences, keeping source length.
+const wrap = "\ufdd0";
+const letter = (c) => /\p{L}/u.test(c || "");
+function searchable(raw, term) {
+  if (term.length > 1024 || raw.includes(wrap) || term.includes(wrap))
+    return raw;
+  return raw.replace(/(?<=\p{L}-)\n(?=\p{L})/gu, wrap);
+}
+function* occurrences(body, term, wrapped) {
   if (!term) return;
-  for (
-    let i = body.indexOf(term);
-    i !== -1;
-    i = body.indexOf(term, i + term.length)
-  )
-    yield i;
+  if (!wrapped) {
+    for (
+      let i = body.indexOf(term);
+      i !== -1;
+      i = body.indexOf(term, i + term.length)
+    )
+      yield [i, i + term.length];
+    return;
+  }
+  // Wrap is not a literal hyphen or space. It may be skipped only inside
+  // words, or read as the original EOL space. Escape all query characters.
+  let pattern = "",
+    prev = "";
+  for (const c of term) {
+    if (letter(c)) {
+      if (letter(prev)) pattern += "(?:-" + wrap + ")?";
+      else if (prev === "-") pattern += wrap + "?";
+    }
+    pattern +=
+      c === " "
+        ? "[ " + wrap + "]"
+        : c.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
+    prev = c;
+  }
+  for (const m of body.matchAll(new RegExp(pattern, "gu")))
+    yield [m.index, m.index + m[0].length];
 }
 export function countMatches(runs, term) {
   let hits = 0;
-  for (const _ of occurrences(normalize(rawText(runs)), term)) hits++;
+  const raw = rawText(runs);
+  const search = searchable(raw, term);
+  for (const _ of occurrences(normalize(search), term, search !== raw)) hits++;
   return hits;
 }
 
@@ -35,8 +67,10 @@ function* clusters(raw) {
 export function matchLocations(runs, term) {
   if (!term) return [];
   const raw = rawText(runs),
-    body = normalize(raw);
-  if (!body.includes(term)) return [];
+    search = searchable(raw, term),
+    body = normalize(search),
+    wrapped = search !== raw;
+  if (!wrapped && !body.includes(term)) return [];
   // Most pages need no offset map. For ligatures or repeated whitespace, map
   // each normalized UTF-16 code unit to the source grapheme that produced it.
   let starts, ends;
@@ -45,7 +79,7 @@ export function matchLocations(runs, term) {
     ends = [];
     let i = 0,
       space = false;
-    for (const cluster of clusters(raw)) {
+    for (const cluster of clusters(search)) {
       for (const unit of normalize(cluster).split("")) {
         if (space && unit === " ") continue;
         space = unit === " ";
@@ -66,8 +100,8 @@ export function matchLocations(runs, term) {
     return [run, index - base + after];
   }
   const matches = [];
-  for (const pos of occurrences(body, term)) {
-    const last = pos + term.length - 1;
+  for (const [pos, end] of occurrences(body, term, wrapped)) {
+    const last = end - 1;
     const firstOffset = starts ? starts[pos] : pos,
       lastOffset = ends ? ends[last] - 1 : last;
     matches.push([point(firstOffset, 0), point(lastOffset, 1)]);
