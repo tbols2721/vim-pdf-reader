@@ -10,15 +10,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Audit all locked dependencies, including vendored libraries
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+      - name: Scan the tracked source snapshot for secrets (redacted)
+        run: bash .github/ci/secret-scan.sh
+      - name: Self-test static analysis thresholds
+        run: python3 .github/ci/test-sarif.py
+      - name: Verify bundled PDF.js against the audited package
+        run: |
+          node scripts/vendor.mjs node_modules/pdfjs-dist
+          git diff --exit-code -- vendor/
+          test -z "$(git ls-files --others --exclude-standard -- vendor/)"
       - run: npm run verify
       - run: git diff --exit-code -- downloads/
       - name: Require a new version for changed deployment bytes
@@ -39,9 +50,38 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vim-pdf-checkout"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/vim-pdf-checkout"
           VIM_PDF_ROOT="$RUNNER_TEMP/vim-pdf-checkout" npm run test:browser -- --source
+  static:
+    name: CodeQL source analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          tools: linked
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - vendor
+              - tests
+              - fixtures
+              - downloads
+              - node_modules
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/codeql-results
+          upload: never
+          upload-database: false
+      - name: Reject high-severity or error-level findings
+        run: python3 .github/ci/check-sarif.py "$RUNNER_TEMP/codeql-results"
+
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: verify
+    if: github.repository_id == '1515711108' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, static]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -50,9 +90,16 @@ jobs:
       group: vim-pdf-reader-release
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify the tested commit is still main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
       - name: Publish verified version or verify existing immutable assets
         env:
           GH_TOKEN: ${{ github.token }}
