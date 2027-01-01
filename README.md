@@ -144,3 +144,7 @@ The verification command runs the source tests, builds the package and checks th
 - [Google Drive upload behavior](https://support.google.com/drive/answer/2424368?hl=en), [PDF previews](https://support.google.com/drive/answer/2423485?hl=en) and [Google Docs conversion](https://support.google.com/drive/answer/176692?hl=en)
 - [Google Scholar PDF Reader](https://chromewebstore.google.com/detail/google-scholar-pdf-reader/dahenjhkoodjbpjheillcadbppiidmhp), [Terminal Reader](https://github.com/tbols2721/terminal-reader) and [Pro Hacker Theme Electric](https://github.com/tbols2721/hacker-theme-vscode)
 - [Mozilla PDF.js](https://mozilla.github.io/pdf.js/), [license](LICENSE) and [third-party notices](NOTICE.md)
+
+## Release security checks
+
+Pull requests and pushes to `main` run a redacted Gitleaks scan of the tracked snapshot (not Git history), an npm advisory audit of the full lockfile, and CodeQL analysis of first-party JavaScript. High or critical advisories and high-severity or error-level static findings block publication. CI checks bundled libraries against locked packages. Browser checks still exercise the unpacked extension. Only a successful push on this repository’s current `main` can publish; existing release assets are not replaced.
