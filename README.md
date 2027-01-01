@@ -143,7 +143,7 @@ The verification command runs the source tests, builds the package and checks th
 - [Chrome extension installation](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) and [optional permissions](https://developer.chrome.com/docs/extensions/reference/api/permissions), [shortcut assignments](https://developer.chrome.com/docs/extensions/reference/api/commands#method-getAll) and [local storage](https://developer.chrome.com/docs/extensions/reference/api/storage)
 - [Google Drive upload behavior](https://support.google.com/drive/answer/2424368?hl=en), [PDF previews](https://support.google.com/drive/answer/2423485?hl=en) and [Google Docs conversion](https://support.google.com/drive/answer/176692?hl=en)
 - [Google Scholar PDF Reader](https://chromewebstore.google.com/detail/google-scholar-pdf-reader/dahenjhkoodjbpjheillcadbppiidmhp), [Terminal Reader](https://github.com/tbols2721/terminal-reader) and [Pro Hacker Theme Electric](https://github.com/tbols2721/hacker-theme-vscode)
-- [Mozilla PDF.js](https://mozilla.github.io/pdf.js/), [license](LICENSE) and [third-party notices](NOTICE.md)
+- Original Vim PDF Reader code: [MIT License](LICENSE). [Mozilla PDF.js](https://mozilla.github.io/pdf.js/) remains under its own [Apache-2.0 license](vendor/LICENSE-PDFJS); see [third-party notices](NOTICE.md).
 
 ## Release security checks
 
