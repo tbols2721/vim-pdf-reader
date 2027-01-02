@@ -100,6 +100,10 @@ Uncheck the box to remove a single saved place. To clear them all, go to **Open 
 
 Most shortcuts leave text fields, menus and browser key combinations alone. If another keyboard extension moves twice, exclude the Google viewer URLs in that extension.
 
+## Release history
+
+Open **What’s new** from **Shortcuts and saved places** on the start screen or **Keyboard shortcuts** while reading. It opens an offline local tab with the installed version and previous notes. Close the tab to return to your PDF. See [CHANGELOG.md](CHANGELOG.md) for the same notes in the repository.
+
 ## Reading modes
 
 **Device** follows the operating system’s light or dark preference. **Light** and **Dark** change the reading surface and controls while preserving the original page. **Night** also inverts the paper and adjusts brightness. Google may keep some of its own menus in the account theme.

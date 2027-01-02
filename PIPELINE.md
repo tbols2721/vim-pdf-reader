@@ -22,14 +22,17 @@ Local PDFs stay on device, and a reader does not execute embedded scripts or sav
 
 ## Developer commands
 
-Use Node 24+, npm, Git, jq, Python only for optional practice PDF generation (ReportLab). Browser test runner uses playwright-core Chromium. Start in a separate checkout.
+Use Node 24+, npm, Git, jq, Python 3 for canonical release checks and optional practice PDF generation (ReportLab). Browser test runner uses playwright-core Chromium. Start in a separate checkout.
 
 ~~~sh
 npm ci --ignore-scripts
 npm audit --audit-level=high --registry=https://registry.npmjs.org
 node scripts/vendor.mjs node_modules/pdfjs-dist
 git diff --exit-code -- vendor/
+python3 -B scripts/changelog.py --check
 npm run verify
+python3 -B tests/changelog_test.py
+python3 -B tests/publish_release_test.py
 npx playwright-core install chromium
 npm run test:browser
 npm run test:browser -- --source
@@ -41,9 +44,11 @@ npm run verify executes tests/*.test.cjs, package and check:zip. Unit/DOM/PDF te
 
 [scripts/package.mjs](scripts/package.mjs) uses deterministic ordered path names, a fixed timestamp and fflate to generate tracked downloads/vim-pdf-reader.zip and downloads/vim-pdf-reader.zip.sha256. The allowlist includes root runtime JS/MJS/CSS/HTML, practice.pdf, icons, exact approved vendor assets and notices. It asserts packaged byte equality. [scripts/check-zip.mjs](scripts/check-zip.mjs) checks SHA-256, membership and source bytes and reruns packaged extension tests. Unknown icon/vendor entries fail the allowlist. PIPELINE.md is intentionally not a runtime asset.
 
+Update the single changelog.json ledger for each version. Run python3 -B scripts/changelog.py --sync-doc, then python3 -B scripts/changelog.py --render to regenerate CHANGELOG.md and the offline What’s new page before packaging. Validate exact source/package bytes and release note generation. Dates distinguish reviewed source notes from historical publications.
+
 When runtime bytes change, keep manifest/package/lock versions aligned and increase the version, update the tracked ZIP and sidecar with the provided scripts, verify the exact diff and run both packaged and source browser checks. Changing a vendor version requires checking its actual lockfile, runtime file and notice. A documentation-only change outside the allowlist does not require a release version change.
 
-On main the publisher reads version from the manifest, requires X.Y.Z, checks the tracked sidecar, checks main SHA and refuses an orphan existing tag. If the release exists the exact ZIP and sidecar must match the committed bytes; it succeeds without writing anything. If absent only a new tag/release can be created at the tested commit. A pre-existing mismatched package requires a new version and validation, not asset replacement.
+On main the publisher reads version from the manifest, requires X.Y.Z, checks the tracked sidecar, checks main SHA and refuses an orphan existing tag. If the release exists the exact ZIP and sidecar must match the committed bytes; it succeeds without writing anything. If absent only a new tag and draft release can be created at the tested commit. The publisher pins the numeric release ID, exact tag target, asset IDs, sizes and SHA-256, canonical body, and complete downloaded ZIP and checksum bytes before promoting the verified draft and reading the published state back. Mismatched or incomplete drafts stop for review. A pre-existing mismatched package requires a new version and validation, not asset replacement.
 ## Security gates and scope
 
 - The workflow has read-only repository contents permission by default. Checkout does not retain credentials in Git configuration. External Actions are pinned to complete commit SHAs, not floating tags. Only explicitly scoped publisher jobs receive write permission when publication is required.

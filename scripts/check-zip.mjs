@@ -19,6 +19,9 @@ assert.equal(
   createHash("sha256").update(zip).digest("hex"),
   readFileSync(file + ".sha256", "utf8").split(" ")[0],
 );
+const guarded = spawnSync("python3", ["-B", "scripts/changelog.py", "--verify-zip", file], {stdio:"inherit"});
+if (guarded.error) throw guarded.error;
+assert.equal(guarded.status, 0, "Strict ZIP structure/history check failed");
 const folder = mkdtempSync(join(tmpdir(), "vim-pdf-"));
 try {
   const files = unzipSync(zip);

@@ -75,6 +75,36 @@ async function check() {
     assert.ok(
       await page.evaluate(() => typeof CSS.highlights?.get === "function"),
     );
+    async function verifyHistory(link) {
+      const requests = [];
+      const record = request => { if (/^https?:/.test(request.url())) requests.push(request.url()); };
+      context.on("request", record);
+      await context.setOffline(true);
+      try {
+        await link.focus();
+        const [notes] = await Promise.all([context.waitForEvent("page"), link.press("Enter")]);
+        await notes.waitForLoadState("domcontentloaded");
+        try {
+          assert.equal(notes.url(), "chrome-extension://" + extension + "/whats-new.html");
+          assert.equal(await notes.locator("h1").innerText(), "What's new");
+          const ledger = JSON.parse(fs.readFileSync(path.join(dir,"changelog.json"),"utf8"));
+          assert.equal(await notes.locator("section").count(),ledger.releases.length);
+          for (const row of ledger.releases) {
+            const section=notes.locator('section[data-version="'+row.version+'"]');
+            assert.equal(await section.locator("time").innerText(),row.date);
+            assert.deepEqual(await section.locator("li").allTextContents(),row.changes.map(c=>c.kind+": "+c.text));
+          }
+          assert.equal(await notes.locator("script").count(),0);
+          await notes.setViewportSize({width:320,height:568});
+          await notes.locator("html").evaluate(e=>{e.style.fontSize="200%";});
+          assert.ok(await notes.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        } finally { await notes.close(); }
+        assert.deepEqual(requests,[]);
+      } finally { await context.setOffline(false); context.off("request",record); }
+    }
+    await page.locator("#prefs summary").click();
+    await verifyHistory(page.locator('#prefs a[href="whats-new.html"]'));
+    await page.locator("#choose").waitFor({state:"visible"});
     await page.locator("#file").setInputFiles(fixture);
     await page.locator("#reader").waitFor({ state: "visible" });
     const text = (i) =>
@@ -165,6 +195,27 @@ async function check() {
       await page.evaluate(() => CSS.highlights.get("vpr-current").size),
       0,
     );
+    // Offscreen virtualized sheets may independently finish rendering while a
+    // local history tab is open. The user's current page, its actual selectable
+    // text, reading position and reader state must remain unchanged.
+    const snapshot=()=>page.evaluate(()=>{
+      const page=document.querySelector("#page").value;
+      const sheet=document.querySelector('.sheet[data-index="'+(Number(page)-1)+'"]');
+      return {url:location.href,title:document.title,page,
+        mode:document.querySelector("#mode").value,
+        offset:document.querySelector("#pages").scrollTop,
+        text:[...sheet.querySelectorAll(".textLayer span")].map(x=>x.textContent),
+        result:document.querySelector("#result").textContent,
+        highlight:CSS.highlights.get("vpr-current")?.size};
+    });
+    const before=await snapshot();
+    assert.equal(before.page,"2");
+    assert.deepEqual(before.text,originalCompound);
+    await page.locator("#help").click();
+    await page.locator("#shortcuts").waitFor({state:"visible"});
+    await verifyHistory(page.locator('#shortcuts a[href="whats-new.html"]'));
+    assert.deepEqual(await snapshot(),before);
+    await page.keyboard.press("Escape");
     assert.deepEqual(errors, []);
     if (source) {
       await page.evaluate(() =>
