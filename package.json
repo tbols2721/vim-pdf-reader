@@ -21,6 +21,6 @@
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
     "playwright-core": "1.58.2",
-    "prettier": "3.8.1"
+    "prettier": "3.10.3"
   }
 }
