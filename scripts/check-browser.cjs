@@ -195,12 +195,22 @@ async function check() {
       await page.evaluate(() => CSS.highlights.get("vpr-current").size),
       0,
     );
-    const snapshot=()=>page.evaluate(()=>({url:location.href,title:document.title,
-      page:document.querySelector("#page")?.value,mode:document.querySelector("#mode")?.value,
-      text:[...document.querySelectorAll(".textLayer span")].map(x=>x.textContent),
-      result:document.querySelector("#result").textContent,
-      highlight:CSS.highlights.get("vpr-current")?.size}));
+    // Offscreen virtualized sheets may independently finish rendering while a
+    // local history tab is open. The user's current page, its actual selectable
+    // text, reading position and reader state must remain unchanged.
+    const snapshot=()=>page.evaluate(()=>{
+      const page=document.querySelector("#page").value;
+      const sheet=document.querySelector('.sheet[data-index="'+(Number(page)-1)+'"]');
+      return {url:location.href,title:document.title,page,
+        mode:document.querySelector("#mode").value,
+        offset:document.querySelector("#pages").scrollTop,
+        text:[...sheet.querySelectorAll(".textLayer span")].map(x=>x.textContent),
+        result:document.querySelector("#result").textContent,
+        highlight:CSS.highlights.get("vpr-current")?.size};
+    });
     const before=await snapshot();
+    assert.equal(before.page,"2");
+    assert.deepEqual(before.text,originalCompound);
     await page.locator("#help").click();
     await page.locator("#shortcuts").waitFor({state:"visible"});
     await verifyHistory(page.locator('#shortcuts a[href="whats-new.html"]'));
