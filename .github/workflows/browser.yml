@@ -31,6 +31,12 @@ jobs:
           git diff --exit-code -- vendor/
           test -z "$(git ls-files --others --exclude-standard -- vendor/)"
       - run: npm run verify
+      - name: Verify the checked local changelog and release contracts
+        run: |
+          python3 -B scripts/changelog.py --check
+          python3 -B scripts/changelog.py --verify-zip downloads/vim-pdf-reader.zip
+          python3 -B tests/changelog_test.py
+          python3 -B tests/publish_release_test.py
       - run: git diff --exit-code -- downloads/
       - name: Require a new version for changed deployment bytes
         if: github.event_name == 'pull_request'
@@ -96,39 +102,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify the tested commit is still main
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
-      - name: Publish verified version or verify existing immutable assets
+          fetch-depth: 0
+      - name: Publish verified version or verify existing identical assets and notes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(jq -er '.version' manifest.json)"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$version"
-          cd downloads
-          sha256sum -c vim-pdf-reader.zip.sha256
-          if gh release view "$tag" >/dev/null 2>&1; then
-            dest="$(mktemp -d)"
-            gh release download "$tag" --pattern 'vim-pdf-reader.zip*' --dir "$dest"
-            cmp vim-pdf-reader.zip "$dest/vim-pdf-reader.zip"
-            cmp vim-pdf-reader.zip.sha256 "$dest/vim-pdf-reader.zip.sha256"
-            echo "Release $tag already contains identical verified assets."
-          else
-            # Never attach new bytes to an existing version tag.
-            if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
-              echo "Tag $tag exists without a verified release. Resolve manually or bump version." >&2
-              exit 1
-            else
-              status=$?
-              [[ "$status" == 2 ]]
-            fi
-            gh release create "$tag" vim-pdf-reader.zip vim-pdf-reader.zip.sha256 \
-              --target "$GITHUB_SHA" --title "Vim PDF Reader $version" --generate-notes
-          fi
+          VERSION="$(jq -er .version manifest.json)" bash scripts/publish-release.sh

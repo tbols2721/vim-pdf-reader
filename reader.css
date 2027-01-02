@@ -729,3 +729,6 @@ nav button[aria-pressed="true"] {
 .textLayer span.activeHit {
   background: #fc682ea6;
 }
+
+/* Local release history remains reachable in the reader at enlarged text. */
+.history-link { white-space: normal; overflow-wrap: anywhere; min-height: 44px; display: inline-flex; align-items: center; }

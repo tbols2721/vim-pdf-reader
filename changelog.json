@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "1.1.2",
+      "date": "2027-01-02",
+      "changes": [
+        {
+          "kind": "Added",
+          "text": "Open What's new from Shortcuts and saved places or Keyboard shortcuts. The local history opens in another tab so your PDF stays open."
+        },
+        {
+          "kind": "Improved",
+          "text": "Repository history, extension history and new GitHub release notes share one checked source."
+        },
+        {
+          "kind": "Security",
+          "text": "Check release notes, exact package bytes and asset identities before publishing."
+        }
+      ]
+    },
+    {
+      "version": "1.1.1",
+      "date": "2026-12-31",
+      "changes": [
+        {
+          "kind": "Fixed",
+          "text": "Find words split across printed PDF line breaks while retaining selectable text."
+        },
+        {
+          "kind": "Improved",
+          "text": "Verified pull and reload installs retain the extension identity and local settings."
+        }
+      ]
+    }
+  ]
+}
